@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="ru.doska.ParserTest" tests="7" skipped="0" failures="0" errors="0" timestamp="2026-12-18T05:59:15" hostname="local" time="0.059">
+  <properties/>
+  <testcase name="subjects" classname="ru.doska.ParserTest" time="0.025"/>
+  <testcase name="numbers" classname="ru.doska.ParserTest" time="0.007"/>
+  <testcase name="schedule" classname="ru.doska.ParserTest" time="0.001"/>
+  <testcase name="weekdays" classname="ru.doska.ParserTest" time="0.006"/>
+  <testcase name="relative" classname="ru.doska.ParserTest" time="0.003"/>
+  <testcase name="rollover" classname="ru.doska.ParserTest" time="0.003"/>
+  <testcase name="multiple" classname="ru.doska.ParserTest" time="0.01"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

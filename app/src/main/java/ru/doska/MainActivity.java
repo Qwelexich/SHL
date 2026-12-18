@@ -1,0 +1,536 @@
+package ru.doska;
+
+import android.app.*;
+import android.content.*;
+import android.graphics.*;
+import android.graphics.drawable.*;
+import android.net.Uri;
+import android.os.*;
+import android.provider.MediaStore;
+import android.text.*;
+import android.view.*;
+import android.widget.*;
+import java.util.*;
+import java.time.*;
+import java.time.format.DateTimeFormatter;
+import java.io.*;
+import java.util.concurrent.*;
+import ru.doska.Journal.Task;
+
+public class MainActivity extends Activity {
+    static final int PAPER=0xfff5f6f0,WHITE=0xffffffff,INK=0xff182f2a,MUTE=0xff576e65,
+        GREEN=0xff145942,LIME=0xffdaffa1,SOFT=0xffe6ede2,RED=0xffa43e2d;
+    static final String[] SHORT={"Пн","Вт","Ср","Чт","Пт","Сб","Вс"};
+    static final Locale RU=new Locale("ru");
+    static final ExecutorService inference=Executors.newSingleThreadExecutor();
+    static final ExecutorService worker=Executors.newSingleThreadExecutor();
+    Journal db;
+    SharedPreferences prefs;
+    LocalDate day=LocalDate.now();
+    int tab=0;
+    LinearLayout root,content;
+    ScrollView scroll;
+    String filter="",query="";
+    boolean openOnly,busy,showAll;
+    AlertDialog loading;
+    TextView status;
+    final ArrayDeque<Task> drafts=new ArrayDeque<>();
+    Task editing;
+    EditText body;
+    List<Task> tasks;
+    int dp(int x){return Math.round(x*getResources().getDisplayMetrics().density);}
+    void pad(View v,int h,int vert){v.setPadding(dp(h),dp(vert),dp(h),dp(vert));}
+    GradientDrawable bg(int color,int r){
+        GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(dp(r));return g;
+    }
+    LinearLayout layout(boolean row){
+        LinearLayout l=new LinearLayout(this);l.setOrientation(row?0:1);
+        if(row)l.setGravity(Gravity.CENTER_VERTICAL);return l;
+    }
+    <T extends View>T put(LinearLayout l,T v,int width,int height,int top,float weight){
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(width>0?dp(width):width,height>0?dp(height):height,weight);
+        lp.topMargin=dp(top);l.addView(v,lp);return v;
+    }
+    <T extends View>T add(LinearLayout l,T v,int top){return put(l,v,-1,-2,top,0);}
+    TextView text(String s,int size,int color,boolean bold){
+        TextView t=new TextView(this);t.setText(s);t.setTextColor(color);t.setTextSize(size);
+        t.setTypeface(Typeface.create(bold?"sans-serif-medium":"sans-serif",Typeface.NORMAL));
+        t.setIncludeFontPadding(false);t.setLineSpacing(dp(2),1);return t;
+    }
+    TextView label(LinearLayout parent,String s,int size,int color,int margin){
+        return add(parent,text(s,size,color,size>=18),margin);
+    }
+    void click(View v,Runnable r){
+        v.setFocusable(true);v.setOnClickListener(x->r.run());
+        v.setForeground(new RippleDrawable(android.content.res.ColorStateList.valueOf(0x291e815f),null,bg(WHITE,14)));
+    }
+    TextView button(String s,int back,int ink,Runnable action){
+        TextView b=text(s,15,ink,true);b.setGravity(Gravity.CENTER);pad(b,12,12);
+        b.setMinHeight(dp(48));b.setBackground(bg(back,16));click(b,action);return b;
+    }
+    LinearLayout card(LinearLayout parent,int top){
+        LinearLayout v=add(parent,layout(false),top);v.setBackground(bg(WHITE,20));pad(v,16,16);return v;
+    }
+    void toast(String msg){Toast.makeText(this,msg,Toast.LENGTH_LONG).show();}
+    String fmt(LocalDate d,String format){return d.format(DateTimeFormatter.ofPattern(format,RU));}
+    String cap(String s){return s.substring(0,1).toUpperCase(RU)+s.substring(1);}
+    String dateName(LocalDate d){
+        LocalDate now=LocalDate.now();
+        String pre=d.equals(now)?"Сегодня":d.equals(now.plusDays(1))?"Завтра":cap(fmt(d,"EEEE"));
+        return pre+", "+fmt(d,d.getYear()==now.getYear()?"d MMMM":"d MMMM yyyy");
+    }
+    @Override public void onCreate(Bundle state){
+        super.onCreate(state);db=new Journal(getApplicationContext());prefs=getSharedPreferences("settings",0);
+        root=layout(false);root.setBackgroundColor(PAPER);
+        if(Build.VERSION.SDK_INT>=35){
+            root.setOnApplyWindowInsetsListener((v,insets)->{
+                android.graphics.Insets b=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
+                v.setPadding(b.left,b.top,b.right,b.bottom);return insets;
+            });
+        }
+        setContentView(root);
+        if(state!=null){
+            day=LocalDate.parse(state.getString("day"));tab=state.getInt("tab");
+            ArrayList<Bundle> pending=state.getParcelableArrayList("pending");
+            if(pending!=null)for(Bundle item:pending){
+                Task t=new Task();t.subject=item.getString("subject");t.body=item.getString("body");
+                t.due=LocalDate.parse(item.getString("due"));t.photo=item.getString("photo");
+                t.predict=item.getBoolean("predict");t.automaticDate=item.getBoolean("auto");t.id=item.getLong("id");t.done=item.getBoolean("done");t.reason=item.getString("reason");drafts.add(t);
+            }
+        }
+        if(!drafts.isEmpty())editor(drafts.remove());else render();
+    }
+    @Override protected void onSaveInstanceState(Bundle out){
+        super.onSaveInstanceState(out);out.putString("day",day.toString());out.putInt("tab",tab);
+        ArrayDeque<Task> all=new ArrayDeque<>(drafts);
+        if(editing!=null){editing.body=body.getText().toString();all.addFirst(editing);}
+        ArrayList<Bundle> pending=new ArrayList<>();
+        for(Task t:all){
+            Bundle b=new Bundle();b.putString("subject",t.subject);b.putString("body",t.body);
+            b.putString("due",t.due.toString());b.putString("photo",t.photo);b.putString("reason",t.reason);
+            b.putBoolean("predict",t.predict);b.putBoolean("auto",t.automaticDate);b.putLong("id",t.id);b.putBoolean("done",t.done);pending.add(b);
+        }
+        out.putParcelableArrayList("pending",pending);
+    }
+    void page(){
+        root.removeAllViews();scroll=put(root,new ScrollView(this),-1,0,0,1);
+        content=layout(false);pad(content,18,18);scroll.addView(content);
+    }
+    void render(){
+        editing=null;tasks=db.list();page();
+        if(tab==0)diary();else if(tab==1)search();else if(tab==2)schedule();else settings();
+        LinearLayout nav=add(root,layout(true),0);nav.setBackgroundColor(WHITE);pad(nav,6,6);
+        String[] names={"Дневник","Поиск","Уроки","Модель"};
+        for(int i=0;i<4;i++){
+            int index=i,ink=tab==i?GREEN:MUTE;
+            LinearLayout n=put(nav,layout(false),0,58,0,1);n.setGravity(Gravity.CENTER);
+            if(tab==i)n.setBackground(bg(0xffebf4df,16));
+            put(n,new Sketch(this,i,ink),24,24,0,0);
+            put(n,text(names[i],12,ink,tab==i),-2,-2,3,0);
+            click(n,()->{tab=index;render();});
+        }
+    }
+    void pick(LocalDate current,java.util.function.Consumer<LocalDate> cb){
+        new DatePickerDialog(this,(p,y,m,d)->cb.accept(LocalDate.of(y,m+1,d)),current.getYear(),current.getMonthValue()-1,current.getDayOfMonth()).show();
+    }
+    void diary(){
+        LinearLayout row=add(content,layout(true),0);
+        put(row,text("Дневник",30,INK,true),0,-2,0,1);
+        put(row,button("Сегодня",WHITE,GREEN,()->{day=LocalDate.now();render();}),-2,-2,0,0);
+        LinearLayout week=card(content,14);pad(week,8,8);
+        row=add(week,layout(true),0);
+        put(row,button("‹",WHITE,INK,()->{day=day.minusWeeks(1);render();}),48,48,0,0).setTextSize(25);
+        put(row,button(cap(fmt(day,"LLLL yyyy"))+"  ⌄",WHITE,INK,()->pick(day,d->{day=d;render();})),0,-2,0,1);
+        put(row,button("›",WHITE,INK,()->{day=day.plusWeeks(1);render();}),48,48,0,0).setTextSize(25);
+        row=add(week,layout(true),2);
+        LocalDate monday=day.minusDays(day.getDayOfWeek().getValue()-1);
+        for(int i=0;i<7;i++){
+            LocalDate d=monday.plusDays(i);boolean sel=d.equals(day);
+            LinearLayout col=put(row,layout(false),0,74,0,1);col.setGravity(Gravity.CENTER);
+            if(sel)col.setBackground(bg(GREEN,16));
+            else if(d.equals(LocalDate.now()))col.setBackground(bg(SOFT,16));
+            put(col,text(SHORT[i],12,sel?LIME:MUTE,false),-2,-2,0,0);
+            put(col,text(""+d.getDayOfMonth(),18,sel?WHITE:INK,true),-2,-2,4,0);
+            boolean has=false;for(Task t:tasks)if(t.due.equals(d)&&!t.done)has=true;
+            put(col,new View(this),5,5,5,0).setBackground(bg(has?(sel?LIME:GREEN):0,3));
+            click(col,()->{day=d;render();});
+        }
+        int total=0,done=0,late=0;
+        for(Task t:tasks){
+            if(t.due.equals(day)){total++;if(t.done)done++;}
+            if(!t.done&&t.due.isBefore(LocalDate.now()))late++;
+        }
+        row=add(content,layout(true),22);
+        put(row,text(dateName(day),20,INK,true),0,-2,0,1);
+        if(total>0){
+            TextView counter=put(row,text(done+" из "+total,14,GREEN,true),-2,-2,0,0);
+            pad(counter,10,6);counter.setBackground(bg(LIME,14));
+        }
+        if(late>0)add(content,button("Просрочено: "+late+"    ›",0xffffe7d9,RED,()->{
+            tab=1;filter="";query="";openOnly=true;showAll=true;render();
+        }),10);
+        if(total==0){
+            LinearLayout empty=card(content,12);
+            add(empty,new Sketch(this,4,GREEN),0).getLayoutParams().height=dp(126);
+            label(empty,"Заданий пока нет",19,INK,6).setGravity(Gravity.CENTER);
+            label(empty,"Сфотографируйте доску или выберите\nснимок из галереи",15,MUTE,7).setGravity(Gravity.CENTER);
+        }
+        for(Task t:tasks)if(t.due.equals(day))taskCard(content,t);
+        LinearLayout bar=add(root,layout(true),0);pad(bar,18,10);
+        TextView plus=put(bar,button("＋   Добавить задание",GREEN,WHITE,this::choose),0,54,0,1);
+        plus.setTextSize(16);
+        put(bar,new View(this),9,1,0,0);
+        LinearLayout cam=put(bar,layout(true),56,54,0,0);cam.setGravity(Gravity.CENTER);
+        cam.setBackground(bg(LIME,16));cam.setContentDescription("Снять доску");put(cam,new Sketch(this,5,GREEN),26,26,0,0);
+        click(cam,this::camera);
+    }
+    void taskCard(LinearLayout parent,Task t){
+        LinearLayout box=card(parent,10);pad(box,14,14);
+        LinearLayout line=add(box,layout(true),0);
+        LinearLayout info=put(line,layout(false),0,-2,0,1);
+        int[] tones={0xffe1f1cc,0xffdcecfb,0xffffe7d3,0xffebe4ff,0xffffedb8};
+        TextView tag=put(info,text(t.subject,14,INK,true),-2,-2,0,0);
+        tag.setBackground(bg(tones[Math.floorMod(t.subject.hashCode(),tones.length)],10));pad(tag,10,5);
+        TextView desc=label(info,t.body,16,t.done?MUTE:INK,8);
+        desc.setMaxLines(5);desc.setEllipsize(TextUtils.TruncateAt.END);
+        if(t.done)desc.setPaintFlags(desc.getPaintFlags()|Paint.STRIKE_THRU_TEXT_FLAG);
+        if(t.photo!=null)label(info,"Фото доски  ↗",13,GREEN,8);
+        FrameLayout hit=put(line,new FrameLayout(this),48,48,0,0);
+        hit.addView(new Sketch(this,t.done?6:7,t.done?GREEN:0xff81988c),new FrameLayout.LayoutParams(dp(29),dp(29),Gravity.CENTER));
+        hit.setContentDescription(t.done?"Вернуть в работу":"Отметить выполненным");
+        click(hit,()->{int y=scroll.getScrollY();t.done=!t.done;db.save(t);render();scroll.post(()->scroll.scrollTo(0,y));});
+        click(box,()->editor(t));
+    }
+    void search(){
+        label(content,"Все задания",29,INK,2);
+        EditText field=add(content,new EditText(this),16);
+        field.setSingleLine(true);field.setBackground(bg(WHITE,15));pad(field,15,14);
+        field.setHint("Найти по тексту или предмету");field.setText(query);field.setTextSize(16);
+        field.setSelection(query.length());
+        LinearLayout row=add(content,layout(true),10);
+        put(row,button(filter.isEmpty()?"Все предметы  ⌄":filter+"  ⌄",SOFT,GREEN,()->{
+            TreeSet<String> options=new TreeSet<>();for(Task t:tasks)options.add(t.subject);
+            ArrayList<String> names=new ArrayList<>(options);names.add(0,"Все предметы");
+            new AlertDialog.Builder(this).setItems(names.toArray(new String[0]),(d,i)->{filter=i==0?"":names.get(i);render();}).show();
+        }),0,-2,0,1);
+        CheckBox check=put(row,new CheckBox(this),-2,-2,0,0);check.setText("В работе");check.setChecked(openOnly);
+        LinearLayout results=add(content,layout(false),0);
+        check.setOnCheckedChangeListener((v,on)->{openOnly=on;results(results);});
+        field.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            public void onTextChanged(CharSequence s,int start,int before,int count){}
+            public void afterTextChanged(Editable s){query=s.toString();showAll=false;results(results);}
+        });
+        results(results);
+    }
+    void results(LinearLayout list){
+        list.removeAllViews();LocalDate prev=null;int n=0;
+        for(Task t:tasks){
+            if((t.done&&openOnly)||(!filter.isEmpty()&&!filter.equals(t.subject))||
+                    !Parser.norm(t.subject+" "+t.body).contains(Parser.norm(query)))continue;
+            if(++n>40&&!showAll){add(list,button("Показать остальные",SOFT,GREEN,()->{showAll=true;results(list);}),16);break;}
+            if(!t.due.equals(prev)){
+                label(list,dateName(t.due),18,t.due.isBefore(LocalDate.now())&&!t.done?RED:INK,20);
+                prev=t.due;
+            }
+            taskCard(list,t);
+        }
+        if(prev==null)label(list,"Заданий не найдено",16,MUTE,24);
+    }
+    int mask(String subject){return prefs.getInt("week."+subject,0);}
+    String weekLabel(int m){
+        StringJoiner j=new StringJoiner(" · ");for(int i=0;i<7;i++)if((m&(1<<i))!=0)j.add(SHORT[i]);
+        return m==0?"Выбрать дни":j.toString();
+    }
+    void schedule(){
+        label(content,"Расписание",29,INK,2);
+        label(content,"Если на доске нет даты, задание попадёт на ближайший следующий урок. Для предметов без расписания предложим завтра.",15,MUTE,10);
+        for(String subject:Parser.SUBJECTS){
+            LinearLayout row=card(content,9);row.setOrientation(0);row.setGravity(Gravity.CENTER_VERTICAL);
+            put(row,text(subject,16,INK,true),0,-2,0,1);
+            TextView desc=put(row,text(weekLabel(mask(subject)),14,GREEN,false),0,-2,0,1);
+            desc.setGravity(Gravity.END);
+            click(row,()->{
+                boolean[] b=new boolean[7];for(int i=0;i<7;i++)b[i]=(mask(subject)&(1<<i))!=0;
+                new AlertDialog.Builder(this).setTitle(subject).setMultiChoiceItems(new String[]{"Понедельник","Вторник","Среда","Четверг","Пятница","Суббота","Воскресенье"},b,(d,i,on)->b[i]=on)
+                        .setNegativeButton("Отмена",null).setPositiveButton("Готово",(d,w)->{
+                            int m=0;for(int i=0;i<7;i++)if(b[i])m|=1<<i;
+                            prefs.edit().putInt("week."+subject,m).apply();desc.setText(weekLabel(m));
+                        }).show();
+            });
+        }
+    }
+    void settings(){
+        label(content,"Локальная модель",28,INK,2);
+        boolean ok=Brain.ready(this);
+        LinearLayout pane=card(content,18);pane.setBackground(bg(GREEN,22));
+        label(pane,ok?"●  Готова к работе":"○  Не установлена",14,LIME,0);
+        label(pane,"Qwen2.5 1.5B",25,WHITE,12);
+        label(pane,"Instruct   /   Q4_K_M   /   1,12 ГБ",14,WHITE,7);
+        label(content,"Как это работает",20,INK,22);
+        label(content,"Tesseract читает русский и английский текст. Если в задании нет названия предмета, Qwen определяет его по смыслу. Даты и номера упражнений модель не переписывает.",16,MUTE,8);
+        if(!ok){
+            label(content,"Скачайте файл в браузере или перенесите его с компьютера. Затем выберите файл GGUF. Для копии потребуется ещё 1,12 ГБ. До установки действуют ключевые слова.",15,MUTE,14);
+            add(content,button("Выбрать файл GGUF",GREEN,WHITE,()->file(3,"*/*")),18);
+            add(content,button("Скачать с Hugging Face  ↗",WHITE,GREEN,()->{
+                try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(Brain.URL)));}
+                catch(ActivityNotFoundException e){toast("Перенесите файл модели с компьютера");}
+            }),10);
+        }else{
+            add(content,button("Проверить модель",GREEN,WHITE,this::testModel),18);
+            add(content,button("Удалить модель",WHITE,RED,()->confirm("Удалить веса модели?","Задания и фото останутся.","Удалить",()->{
+                if(!Brain.model(this).delete())toast("Не удалось удалить файл");render();
+            })),10);
+        }
+        label(content,"Конфиденциальность",19,INK,23);
+        label(content,"Фото, задания и вычисления остаются на устройстве. У приложения нет доступа в интернет. При удалении приложения журнал будет стёрт.",15,MUTE,8);
+        add(content,button("О компонентах",SOFT,GREEN,()->{
+            try(InputStream in=getAssets().open("NOTICE.txt");ByteArrayOutputStream data=new ByteArrayOutputStream()){
+                byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1)data.write(b,0,n);
+                new AlertDialog.Builder(this).setTitle("О компонентах").setMessage(data.toString("UTF-8")).setPositiveButton("Закрыть",null).show();
+            }catch(IOException e){toast("Нет файла лицензий");}
+        }),12);
+    }
+    void choose(){
+        new AlertDialog.Builder(this).setTitle("Новое задание")
+                .setItems(new String[]{"Сфотографировать доску","Выбрать фото","Ввести вручную"},(d,i)->{
+                    if(i==0)camera();else if(i==1)file(1,"image/*");else{Task t=new Task();t.due=day;editor(t);}
+                }).show();
+    }
+    void camera(){
+        new File(getCacheDir(),"board.jpg").delete();
+        Intent it=new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+        it.putExtra(MediaStore.EXTRA_OUTPUT,Capture.URI);
+        it.setClipData(ClipData.newRawUri("board",Capture.URI));
+        it.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try{startActivityForResult(it,2);}catch(ActivityNotFoundException e){toast("Камера недоступна. Выберите фото из галереи.");}
+    }
+    void file(int code,String type){
+        try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType(type).addCategory(Intent.CATEGORY_OPENABLE),code);}
+        catch(ActivityNotFoundException e){toast("Нет приложения для выбора файлов");}
+    }
+    protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(result!=RESULT_OK||busy)return;
+        Uri uri=request==2?Capture.URI:data==null?null:data.getData();
+        if(uri==null)return;
+        if(request==3){
+            startBusy("Проверяем файл модели…");
+            worker.execute(()->{
+                try{
+                    Brain.install(this,uri,n->progress("Копирование и проверка · "+n+" %"));
+                    finishBusy(()->{render();toast("Модель установлена");});
+                }catch(Exception e){finishBusy(()->toast("Проверьте свободное место и файл Qwen2.5 1.5B Instruct Q4_K_M от Qwen. Контрольная сумма должна совпасть."));}
+            });
+        }else scan(uri);
+    }
+    void startBusy(String msg){
+        busy=true;
+        LinearLayout panel=layout(false);pad(panel,20,24);
+        put(panel,new ProgressBar(this),-1,45,0,0);
+        status=label(panel,msg,16,INK,18);status.setGravity(Gravity.CENTER);
+        loading=new AlertDialog.Builder(this).setView(panel).setCancelable(false).show();
+    }
+    void progress(String s){runOnUiThread(()->{if(busy)status.setText(s);});}
+    void finishBusy(Runnable r){
+        runOnUiThread(()->{busy=false;if(!isDestroyed()){loading.dismiss();r.run();}});
+    }
+    protected void onDestroy(){if(loading!=null)loading.dismiss();super.onDestroy();}
+    void testModel(){
+        startBusy("Проверяем Qwen на примере…");
+        inference.execute(()->{
+            String sample="Определить силу тока в цепи по закону Ома";
+            String answer=Brain.subject(this,sample);
+            finishBusy(()->new AlertDialog.Builder(this).setTitle(answer==null?"Ошибка модели":"Ответ Qwen")
+                .setMessage(sample+"\n\n"+(answer==null?"Не удалось запустить модель":answer)).setPositiveButton("Закрыть",null).show());
+        });
+    }
+    void scan(Uri uri){
+        startBusy("Читаем текст с доски…");
+        worker.execute(()->{
+            try{
+                Bitmap bitmap=Photo.read(this,uri);
+                String photo=Photo.save(this,bitmap);
+                Photo.Result r;
+                try{r=Photo.ocr(this,bitmap);}catch(Exception|LinkageError e){r=new Photo.Result();}
+                bitmap.recycle();
+                List<Task> items=new ArrayList<>();
+                LocalDate now=LocalDate.now();
+                List<String> blocks=Parser.split(r.text);
+                LocalDate common=Parser.due(r.text.split("\n",2)[0],now);
+                if(Parser.explicit(r.text.split("\n",2)[0])!=null)common=null;
+                for(String block:blocks){
+                    Task t=new Task();t.photo=photo;t.body=block;
+                    String sub=Parser.explicit(block);
+                    String reason="Предмет с доски";
+                    if(sub==null){
+                        if(Brain.ready(this)&&!block.isEmpty()){
+                            t.predict=true;
+                            sub=Parser.guess(block);
+                            reason="Qwen уточняет предмет…";
+                        }
+                        if(sub==null){
+                            sub=Parser.guess(block);reason=Brain.ready(this)?"Qwen недоступна · ключевые слова":"По ключевым словам";
+                        }
+                    }
+                    t.subject=sub;
+                    LocalDate due=Parser.due(block,now);
+                    if(due==null)due=common;
+                    if(due==null){
+                        t.automaticDate=true;
+                        int m=mask(sub);due=Parser.next(now,m);
+                        reason+=m==0?" · Предлагаем завтра":" · По расписанию";
+                    }else reason+=" · Дата с доски";
+                    t.due=due;
+                    t.reason=block.isEmpty()?"Текст не удалось прочитать. Введите его вручную.":reason+(r.confidence<70?"\nНизкая уверенность. Проверьте текст.":"");
+                    items.add(t);
+                }
+                finishBusy(()->{drafts.addAll(items);editor(drafts.remove());});
+            }catch(Exception|OutOfMemoryError e){android.util.Log.e("Doska","Photo processing",e);finishBusy(()->toast("Не удалось открыть снимок. Проверьте файл и свободное место."));}
+            finally{if(Capture.URI.equals(uri))new File(getCacheDir(),"board.jpg").delete();}
+        });
+    }
+    void confirm(String title,String message,String action,Runnable yes){
+        new AlertDialog.Builder(this).setTitle(title).setMessage(message).setNegativeButton("Отмена",null)
+                .setPositiveButton(action,(d,i)->yes.run()).show();
+    }
+    void region(Task t){
+        Bitmap src=Photo.load(this,t.photo,1);
+        if(src==null){toast("Снимок недоступен");return;}
+        Dialog dialog=new Dialog(this,android.R.style.Theme_Material_NoActionBar);
+        LinearLayout l=layout(false);l.setBackgroundColor(0xff132b23);pad(l,14,20);
+        label(l,"Обведите нужные строки пальцем по диагонали",17,WHITE,0);
+        Selection selection=put(l,new Selection(this,src),-1,0,8,1);
+        LinearLayout actions=add(l,layout(true),12);
+        put(actions,button("Отмена",GREEN,WHITE,dialog::dismiss),0,-2,0,1);
+        put(actions,button("Прочитать",LIME,GREEN,()->{
+            Bitmap part=selection.crop();dialog.dismiss();
+            startBusy("Читаем выделенные строки…");
+            worker.execute(()->{
+                try{
+                    Photo.Result r=Photo.ocr(this,part);
+                    finishBusy(()->{
+                        if(editing!=t)return;
+                        if(r.text.isEmpty()){toast("Не удалось прочитать фрагмент");return;}
+                        new AlertDialog.Builder(this).setTitle("Распознанный текст").setMessage(r.text)
+                            .setNegativeButton("Отмена",null)
+                            .setNeutralButton("Добавить",(d,i)->body.append((body.length()>0?"\n":"")+r.text))
+                            .setPositiveButton("Заменить",(d,i)->body.setText(r.text)).show();
+                    });
+                }catch(Exception|LinkageError e){finishBusy(()->toast("Не удалось распознать область"));}
+            });
+        }),0,-2,0,1);
+        dialog.setContentView(l);dialog.show();
+    }
+    void preview(String photo){
+        Dialog dialog=new Dialog(this,android.R.style.Theme_Material_NoActionBar);
+        LinearLayout l=layout(false);l.setBackgroundColor(0xff10221c);
+        ImageView img=put(l,new ImageView(this),-1,0,0,1);
+        img.setImageBitmap(Photo.load(this,photo,1));img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        img.setOnTouchListener(new View.OnTouchListener(){
+            float dx,dy;
+            public boolean onTouch(View v,MotionEvent e){
+                if(e.getAction()==MotionEvent.ACTION_DOWN){
+                    dx=e.getRawX()-v.getTranslationX();dy=e.getRawY()-v.getTranslationY();
+                }
+                if(e.getAction()==MotionEvent.ACTION_MOVE&&v.getScaleX()>1){
+                    float x=v.getWidth()*(v.getScaleX()-1)/2,y=v.getHeight()*(v.getScaleY()-1)/2;
+                    v.setTranslationX(Math.max(-x,Math.min(x,e.getRawX()-dx)));
+                    v.setTranslationY(Math.max(-y,Math.min(y,e.getRawY()-dy)));
+                }
+                return true;
+            }
+        });
+        LinearLayout tools=add(l,layout(true),0);pad(tools,12,16);
+        put(tools,button("Масштаб",SOFT,GREEN,()->{
+            float scale=img.getScaleX()==1?2:img.getScaleX()==2?4:1;
+            img.setScaleX(scale);img.setScaleY(scale);img.setTranslationX(0);img.setTranslationY(0);
+        }),0,-2,0,1);
+        put(tools,button("Закрыть",GREEN,WHITE,dialog::dismiss),0,-2,0,1);
+        dialog.setContentView(l);dialog.show();
+    }
+    void editor(Task t){
+        editing=t;page();
+        LinearLayout line=add(content,layout(true),0);
+        put(line,text(t.id!=0?"Задание":t.photo==null?"Новое задание":"Проверка",26,INK,true),0,-2,0,1);
+        put(line,button("Закрыть",WHITE,GREEN,this::closeEditor),-2,-2,0,0);
+        if(t.photo!=null){
+            ImageView image=put(content,new ImageView(this),-1,160,14,0);image.setBackground(bg(0xff20362d,15));
+            image.setImageBitmap(Photo.load(this,t.photo,2));image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            image.setClipToOutline(true);image.setContentDescription("Увеличить фото");click(image,()->preview(t.photo));
+        }
+        TextView hint=t.reason.isEmpty()?null:label(content,t.reason,14,GREEN,12);
+        label(content,"Предмет",14,MUTE,16);
+        TextView subject=add(content,button(t.subject+"  ⌄",WHITE,INK,()->{}),5);
+        label(content,"Срок сдачи",14,MUTE,12);
+        TextView due=add(content,button(dateName(t.due)+"  ⌄",WHITE,INK,()->{}),5);
+        boolean[] fixed={t.id!=0||(t.photo!=null&&!t.automaticDate)};
+        if(t.predict){
+            String original=t.body;
+            inference.execute(()->{
+                String suggested=Brain.subject(getApplicationContext(),original);
+                runOnUiThread(()->{
+                    if(isDestroyed()||editing!=t||!t.predict)return;
+                    t.predict=false;
+                    if(suggested!=null&&(!suggested.equals("Другое")||t.subject.equals("Другое"))){
+                        t.subject=suggested;subject.setText(t.subject+"  ⌄");
+                        t.reason=t.reason.replace("Qwen уточняет предмет…","Предмет предложила Qwen");
+                    }else t.reason=t.reason.replace("Qwen уточняет предмет…",suggested==null?"Ошибка Qwen · По ключевым словам":"Проверьте предмет");
+                    if(!fixed[0]){
+                        int m=mask(t.subject);
+                        t.due=Parser.next(LocalDate.now(),m);
+                        due.setText(dateName(t.due)+"  ⌄");
+                        t.reason=t.reason.replace(m==0?"По расписанию":"Предлагаем завтра",m==0?"Предлагаем завтра":"По расписанию");
+                    }
+                    hint.setText(t.reason);
+                });
+            });
+        }
+        click(due,()->pick(t.due,d->{t.due=d;t.automaticDate=false;fixed[0]=true;due.setText(dateName(d)+"  ⌄");}));
+        click(subject,()->new AlertDialog.Builder(this).setTitle("Предмет").setItems(Parser.SUBJECTS,(dialog,i)->{
+            t.predict=false;
+            t.reason="Предмет выбран вручную";if(hint!=null)hint.setText(t.reason);
+            t.subject=Parser.SUBJECTS[i];subject.setText(t.subject+"  ⌄");
+            if(!fixed[0]&&(t.automaticDate||mask(t.subject)!=0)){
+                t.due=Parser.next(LocalDate.now(),mask(t.subject));due.setText(dateName(t.due)+"  ⌄");
+            }
+        }).show());
+        label(content,"Что сделать",14,MUTE,12);
+        body=add(content,new EditText(this),5);body.setGravity(Gravity.TOP|Gravity.START);
+        body.setMinLines(3);body.setTextSize(17);body.setTextColor(INK);body.setBackground(bg(WHITE,16));
+        pad(body,14,14);body.setHint("Упражнение, страницы, заметки…");body.setText(t.body);
+        body.setFilters(new InputFilter[]{new InputFilter.LengthFilter(12000)});
+        if(t.photo!=null){
+            add(content,button("Прочитать участок фото",SOFT,GREEN,()->region(t)),12);
+        }
+        if(t.id!=0){
+            add(content,button("Удалить задание",WHITE,RED,()->confirm("Удалить задание?","Восстановить запись будет нельзя.","Удалить",()->{db.remove(t);render();})),16);
+        }else if(!drafts.isEmpty())add(content,button("Пропустить этот фрагмент",WHITE,GREEN,()->editor(drafts.remove())),12);
+        LinearLayout bar=add(root,layout(true),0);pad(bar,18,10);
+        put(bar,button(drafts.isEmpty()?"Сохранить":"Сохранить   ·   ещё "+drafts.size(),GREEN,WHITE,()->{
+            String value=body.getText().toString().trim();
+            if(value.isEmpty()){body.setError("Введите задание");body.requestFocus();return;}
+            t.body=value;
+            try{db.save(t);}catch(android.database.SQLException e){toast("Не удалось сохранить задание. Проверьте свободное место.");return;}
+            day=t.due;tab=0;
+            if(drafts.isEmpty())render();else editor(drafts.remove());
+        }),0,52,0,1);
+    }
+    void closeEditor(){
+        if(editing.id!=0){
+            if(editing.body.equals(body.getText().toString())&&unchanged()){render();return;}
+        }else if(editing.photo==null&&body.getText().toString().trim().isEmpty()){render();return;}
+        confirm("Закрыть без сохранения?",drafts.isEmpty()?"Изменения будут потеряны.":"Оставшиеся фрагменты не будут сохранены.","Закрыть",()->{
+            drafts.clear();db.cleanup(editing.photo);render();
+        });
+    }
+    boolean unchanged(){
+        for(Task t:db.list())if(t.id==editing.id)return t.subject.equals(editing.subject)&&t.due.equals(editing.due);
+        return false;
+    }
+    @Override public void onBackPressed(){
+        if(editing!=null)closeEditor();
+        else if(tab!=0){tab=0;render();}
+        else super.onBackPressed();
+    }
+}
