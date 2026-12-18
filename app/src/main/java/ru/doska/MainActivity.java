@@ -18,8 +18,8 @@ import java.util.concurrent.*;
 import ru.doska.Journal.Task;
 
 public class MainActivity extends Activity {
-    static final int PAPER=0xfff5f6f0,WHITE=0xffffffff,INK=0xff182f2a,MUTE=0xff576e65,
-        GREEN=0xff145942,LIME=0xffdaffa1,SOFT=0xffe6ede2,RED=0xffa43e2d;
+    static final int PAPER=0xfff3f6f4,WHITE=0xffffffff,INK=0xff182f2a,MUTE=0xff576e65,
+        GREEN=0xff103f38,LIME=0xffccfa8c,SOFT=0xffe0eee8,RED=0xffa43e2d;
     static final String[] SHORT={"Пн","Вт","Ср","Чт","Пт","Сб","Вс"};
     static final Locale RU=new Locale("ru");
     static final ExecutorService inference=Executors.newSingleThreadExecutor();
@@ -55,6 +55,7 @@ public class MainActivity extends Activity {
     TextView text(String s,int size,int color,boolean bold){
         TextView t=new TextView(this);t.setText(s);t.setTextColor(color);t.setTextSize(size);
         t.setTypeface(Typeface.create(bold?"sans-serif-medium":"sans-serif",Typeface.NORMAL));
+        if(size>=19)t.setLetterSpacing(-.024f);
         t.setIncludeFontPadding(false);t.setLineSpacing(dp(2),1);return t;
     }
     TextView label(LinearLayout parent,String s,int size,int color,int margin){
@@ -114,7 +115,7 @@ public class MainActivity extends Activity {
     }
     void page(){
         root.removeAllViews();scroll=put(root,new ScrollView(this),-1,0,0,1);
-        content=layout(false);pad(content,18,18);scroll.addView(content);
+        content=layout(false);pad(content,16,14);scroll.addView(content);
     }
     void render(){
         editing=null;tasks=db.list();page();
@@ -124,7 +125,7 @@ public class MainActivity extends Activity {
         for(int i=0;i<4;i++){
             int index=i,ink=tab==i?GREEN:MUTE;
             LinearLayout n=put(nav,layout(false),0,58,0,1);n.setGravity(Gravity.CENTER);
-            if(tab==i)n.setBackground(bg(0xffebf4df,16));
+            if(tab==i)n.setBackground(bg(0xffe1f3ea,16));
             put(n,new Sketch(this,i,ink),24,24,0,0);
             put(n,text(names[i],12,ink,tab==i),-2,-2,3,0);
             click(n,()->{tab=index;render();});
@@ -134,55 +135,69 @@ public class MainActivity extends Activity {
         new DatePickerDialog(this,(p,y,m,d)->cb.accept(LocalDate.of(y,m+1,d)),current.getYear(),current.getMonthValue()-1,current.getDayOfMonth()).show();
     }
     void diary(){
+        int total=0,done=0,late=0;
+        Set<LocalDate> active=new HashSet<>();
+        for(Task t:tasks){
+            if(t.due.equals(day)){total++;if(t.done)done++;}
+            if(!t.done){active.add(t.due);if(t.due.isBefore(LocalDate.now()))late++;}
+        }
         LinearLayout row=add(content,layout(true),0);
-        put(row,text("Дневник",30,INK,true),0,-2,0,1);
+        put(row,text("Дневник",31,INK,true),0,-2,0,1);
         put(row,button("Сегодня",WHITE,GREEN,()->{day=LocalDate.now();render();}),-2,-2,0,0);
-        LinearLayout week=card(content,14);pad(week,8,8);
+        LinearLayout week=add(content,layout(false),12);
+        week.setBackground(bg(GREEN,24));pad(week,10,10);
         row=add(week,layout(true),0);
-        put(row,button("‹",WHITE,INK,()->{day=day.minusWeeks(1);render();}),48,48,0,0).setTextSize(25);
-        put(row,button(cap(fmt(day,"LLLL yyyy"))+"  ⌄",WHITE,INK,()->pick(day,d->{day=d;render();})),0,-2,0,1);
-        put(row,button("›",WHITE,INK,()->{day=day.plusWeeks(1);render();}),48,48,0,0).setTextSize(25);
-        row=add(week,layout(true),2);
+        TextView month=put(row,button(cap(fmt(day,"LLLL yyyy"))+"  ⌄",GREEN,WHITE,()->pick(day,d->{day=d;render();})),0,-2,0,1);
+        month.setTextSize(17);month.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);pad(month,8,4);
+        for(int shift:new int[]{-1,1}){
+            TextView arrow=put(row,button(shift<0?"‹":"›",0xff23564e,WHITE,()->{day=day.plusWeeks(shift);render();}),44,42,0,0);
+            arrow.setTextSize(25);pad(arrow,0,0);arrow.setContentDescription(shift<0?"Предыдущая неделя":"Следующая неделя");
+            put(row,new View(this),5,1,0,0);
+        }
+        row=add(week,layout(true),7);
         LocalDate monday=day.minusDays(day.getDayOfWeek().getValue()-1);
         for(int i=0;i<7;i++){
             LocalDate d=monday.plusDays(i);boolean sel=d.equals(day);
-            LinearLayout col=put(row,layout(false),0,74,0,1);col.setGravity(Gravity.CENTER);
-            if(sel)col.setBackground(bg(GREEN,16));
-            else if(d.equals(LocalDate.now()))col.setBackground(bg(SOFT,16));
-            put(col,text(SHORT[i],12,sel?LIME:MUTE,false),-2,-2,0,0);
-            put(col,text(""+d.getDayOfMonth(),18,sel?WHITE:INK,true),-2,-2,4,0);
-            boolean has=false;for(Task t:tasks)if(t.due.equals(d)&&!t.done)has=true;
-            put(col,new View(this),5,5,5,0).setBackground(bg(has?(sel?LIME:GREEN):0,3));
+            LinearLayout col=put(row,layout(false),0,72,0,1);col.setGravity(Gravity.CENTER);
+            if(sel)col.setBackground(bg(LIME,16));
+            else if(d.equals(LocalDate.now()))col.setBackground(bg(0xff295b50,16));
+            put(col,text(SHORT[i],12,sel?GREEN:0xffc1dbd2,true),-2,-2,0,0);
+            put(col,text(""+d.getDayOfMonth(),18,sel?INK:WHITE,true),-2,-2,4,0);
+            put(col,new View(this),5,5,5,0).setBackground(bg(active.contains(d)?(sel?GREEN:LIME):0,3));
+            col.setContentDescription(dateName(d)+(active.contains(d)?", есть задания":""));col.setSelected(sel);
             click(col,()->{day=d;render();});
-        }
-        int total=0,done=0,late=0;
-        for(Task t:tasks){
-            if(t.due.equals(day)){total++;if(t.done)done++;}
-            if(!t.done&&t.due.isBefore(LocalDate.now()))late++;
         }
         row=add(content,layout(true),22);
         put(row,text(dateName(day),20,INK,true),0,-2,0,1);
         if(total>0){
-            TextView counter=put(row,text(done+" из "+total,14,GREEN,true),-2,-2,0,0);
-            pad(counter,10,6);counter.setBackground(bg(LIME,14));
+            TextView counter=put(row,text(done==total?"Всё готово":done+" из "+total,13,GREEN,true),-2,-2,0,0);
+            pad(counter,10,6);counter.setBackground(bg(done==total?LIME:SOFT,14));
+            LinearLayout meter=put(content,layout(true),-1,5,10,0);
+            meter.setBackground(bg(0xffdde6e1,4));meter.setContentDescription("Выполнено "+done+" из "+total);
+            if(done>0)put(meter,new View(this),0,-1,0,done).setBackground(bg(0xff279574,4));
+            if(total>done)put(meter,new View(this),0,-1,0,total-done);
         }
         if(late>0)add(content,button("Просрочено: "+late+"    ›",0xffffe7d9,RED,()->{
             tab=1;filter="";query="";openOnly=true;showAll=true;render();
         }),10);
         if(total==0){
-            LinearLayout empty=card(content,12);
-            add(empty,new Sketch(this,4,GREEN),0).getLayoutParams().height=dp(126);
-            label(empty,"Заданий пока нет",19,INK,6).setGravity(Gravity.CENTER);
-            label(empty,"Сфотографируйте доску или выберите\nснимок из галереи",15,MUTE,7).setGravity(Gravity.CENTER);
+            LinearLayout empty=card(content,14);
+            add(empty,new Sketch(this,4,GREEN),0).getLayoutParams().height=dp(112);
+            label(empty,"Заданий пока нет",19,INK,5).setGravity(Gravity.CENTER);
+            label(empty,"Снимите доску или выберите фото.\nОбведите нужные строки на снимке.",15,MUTE,7).setGravity(Gravity.CENTER);
         }
         for(Task t:tasks)if(t.due.equals(day))taskCard(content,t);
-        LinearLayout bar=add(root,layout(true),0);pad(bar,18,10);
-        TextView plus=put(bar,button("＋   Добавить задание",GREEN,WHITE,this::choose),0,54,0,1);
-        plus.setTextSize(16);
-        put(bar,new View(this),9,1,0,0);
-        LinearLayout cam=put(bar,layout(true),56,54,0,0);cam.setGravity(Gravity.CENTER);
-        cam.setBackground(bg(LIME,16));cam.setContentDescription("Снять доску");put(cam,new Sketch(this,5,GREEN),26,26,0,0);
-        click(cam,this::camera);
+        LinearLayout bar=add(root,layout(true),0);pad(bar,16,10);
+        LinearLayout cam=put(bar,layout(true),0,54,0,1);cam.setGravity(Gravity.CENTER);
+        cam.setBackground(bg(GREEN,18));put(cam,new Sketch(this,5,WHITE),25,25,0,0);
+        put(cam,text("  Снять доску",16,WHITE,true),-2,-2,0,0);click(cam,this::camera);
+        for(int type:new int[]{8,9}){
+            put(bar,new View(this),9,1,0,0);
+            LinearLayout item=put(bar,layout(true),54,54,0,0);item.setGravity(Gravity.CENTER);
+            item.setBackground(bg(type==8?LIME:WHITE,18));item.setContentDescription(type==8?"Выбрать фото":"Ввести вручную");
+            put(item,new Sketch(this,type,GREEN),25,25,0,0);
+            click(item,()->{if(type==8)file(1,"image/*");else{Task t=new Task();t.due=day;editor(t);}});
+        }
     }
     void taskCard(LinearLayout parent,Task t){
         LinearLayout box=card(parent,10);pad(box,14,14);
@@ -194,7 +209,12 @@ public class MainActivity extends Activity {
         TextView desc=label(info,t.body,16,t.done?MUTE:INK,8);
         desc.setMaxLines(5);desc.setEllipsize(TextUtils.TruncateAt.END);
         if(t.done)desc.setPaintFlags(desc.getPaintFlags()|Paint.STRIKE_THRU_TEXT_FLAG);
-        if(t.photo!=null)label(info,"Фото доски  ↗",13,GREEN,8);
+        if(t.photo!=null){
+            LinearLayout photoLine=add(info,layout(true),8);
+            put(photoLine,new Sketch(this,8,MUTE),17,17,0,0);
+            put(photoLine,text("  Фото доски",13,MUTE,true),-2,-2,0,0);
+            click(photoLine,()->preview(t.photo));
+        }
         FrameLayout hit=put(line,new FrameLayout(this),48,48,0,0);
         hit.addView(new Sketch(this,t.done?6:7,t.done?GREEN:0xff81988c),new FrameLayout.LayoutParams(dp(29),dp(29),Gravity.CENTER));
         hit.setContentDescription(t.done?"Вернуть в работу":"Отметить выполненным");
@@ -247,6 +267,9 @@ public class MainActivity extends Activity {
         label(content,"Если на доске нет даты, задание попадёт на ближайший следующий урок. Для предметов без расписания предложим завтра.",15,MUTE,10);
         for(String subject:Parser.SUBJECTS){
             LinearLayout row=card(content,9);row.setOrientation(0);row.setGravity(Gravity.CENTER_VERTICAL);
+            int[] colors={0xff75b792,0xffe3af54,0xffb3a5db,0xff6faaca,0xffe38e6a};
+            put(row,new View(this),5,27,0,0).setBackground(bg(colors[Math.floorMod(subject.hashCode(),5)],4));
+            put(row,new View(this),10,1,0,0);
             put(row,text(subject,16,INK,true),0,-2,0,1);
             TextView desc=put(row,text(weekLabel(mask(subject)),14,GREEN,false),0,-2,0,1);
             desc.setGravity(Gravity.END);
@@ -290,12 +313,6 @@ public class MainActivity extends Activity {
                 new AlertDialog.Builder(this).setTitle("О компонентах").setMessage(data.toString("UTF-8")).setPositiveButton("Закрыть",null).show();
             }catch(IOException e){toast("Нет файла лицензий");}
         }),12);
-    }
-    void choose(){
-        new AlertDialog.Builder(this).setTitle("Новое задание")
-                .setItems(new String[]{"Сфотографировать доску","Выбрать фото","Ввести вручную"},(d,i)->{
-                    if(i==0)camera();else if(i==1)file(1,"image/*");else{Task t=new Task();t.due=day;editor(t);}
-                }).show();
     }
     void camera(){
         new File(getCacheDir(),"board.jpg").delete();
@@ -346,19 +363,112 @@ public class MainActivity extends Activity {
         });
     }
     void scan(Uri uri){
-        startBusy("Читаем текст с доски…");
+        startBusy("Открываем снимок…");
         worker.execute(()->{
             try{
                 Bitmap bitmap=Photo.read(this,uri);
-                String photo=Photo.save(this,bitmap);
-                Photo.Result r=Photo.board(this,bitmap,n->progress("Читаем строку "+n+"…"));
+                finishBusy(()->photoTool(bitmap,null,false));
+            }catch(Exception|OutOfMemoryError ex){
+                finishBusy(()->toast("Не удалось открыть снимок. Попробуйте другое фото."));
+            }finally{if(Capture.URI.equals(uri))new File(getCacheDir(),"board.jpg").delete();}
+        });
+    }
+    void readSelection(Bitmap part,Bitmap attachment,Task existing){
+        startBusy("Ищем строки на доске…");
+        worker.execute(()->{
+            try{
+                Photo.Result r=Photo.board(this,part,n->progress("Читаем строку "+n+"…"));
+                if(existing!=null){
+                    finishBusy(()->{
+                        if(editing!=existing)return;
+                        if(r.text.isEmpty()){toast("Текст не найден. Попробуйте выделить область шире.");return;}
+                        new AlertDialog.Builder(this).setTitle("Текст фрагмента").setMessage(r.text)
+                            .setNegativeButton("Отмена",null)
+                            .setNeutralButton("Добавить",(d,i)->body.append((body.length()>0?"\n":"")+r.text))
+                            .setPositiveButton("Заменить",(d,i)->body.setText(r.text)).show();
+                    });
+                    return;
+                }
+                String photo=Photo.save(this,attachment);
                 finishBusy(()->{
                     if(r.rows.isEmpty())prepare(photo,r);
-                    else review(photo,bitmap,r);
+                    else review(photo,part,r);
                 });
-            }catch(Exception|OutOfMemoryError e){android.util.Log.e("Doska","Photo processing",e);finishBusy(()->toast("Не удалось открыть снимок. Проверьте файл и свободное место."));}
-            finally{if(Capture.URI.equals(uri))new File(getCacheDir(),"board.jpg").delete();}
+            }catch(Exception|LinkageError|OutOfMemoryError e){
+                finishBusy(()->toast("Не удалось прочитать фрагмент. Проверьте свободное место и размер фото."));
+            }
         });
+    }
+    void photoTool(Bitmap src,Task task,boolean viewer){
+        Dialog dialog=new Dialog(this,android.R.style.Theme_Material_NoActionBar);
+        int dark=0xff0a201e,rail=0xff1d3935;
+        LinearLayout l=layout(false);l.setBackgroundColor(dark);
+        if(Build.VERSION.SDK_INT>=35)l.setFitsSystemWindows(true);
+        LinearLayout title=add(l,layout(true),0);pad(title,14,6);
+        put(title,text(viewer?"Фото доски":"Область текста",21,WHITE,true),0,-2,0,1);
+        put(title,button(viewer?"Закрыть":"Отмена",rail,WHITE,dialog::dismiss),-2,-2,0,0);
+        LinearLayout desk=put(l,new LinearLayout(this){
+            @Override protected void onMeasure(int ws,int hs){
+                boolean side=MeasureSpec.getSize(ws)>MeasureSpec.getSize(hs)&&MeasureSpec.getSize(ws)>dp(520);
+                setOrientation(side?HORIZONTAL:VERTICAL);
+                LinearLayout.LayoutParams canvas=(LinearLayout.LayoutParams)getChildAt(0).getLayoutParams();
+                LinearLayout.LayoutParams buttons=(LinearLayout.LayoutParams)getChildAt(1).getLayoutParams();
+                canvas.width=side?0:-1;canvas.height=side?-1:0;
+                buttons.width=side?dp(234):-1;buttons.height=side?-1:-2;
+                super.onMeasure(ws,hs);
+            }
+        },-1,0,0,1);
+        Selection selection=put(desk,new Selection(this,src,!viewer),-1,0,0,1);
+        selection.setBackgroundColor(0xff061311);
+        ScrollView tools=add(desk,new ScrollView(this),0);
+        tools.setFillViewport(true);
+        LinearLayout panel=layout(false);tools.addView(panel);pad(panel,14,8);
+        panel.setGravity(Gravity.CENTER_VERTICAL);
+        TextView hint=label(panel,viewer?"Перемещайте снимок пальцем":"Проведите по диагонали или потяните за края. Двумя пальцами можно двигать и приближать фото.",14,0xffd5e7df,2);
+        hint.setGravity(Gravity.CENTER);
+        LinearLayout controls=add(panel,layout(true),6);
+        TextView minus=put(controls,button("−",rail,WHITE,()->selection.magnify(.67f)),46,46,0,0);
+        minus.setTextSize(20);minus.setContentDescription("Уменьшить");pad(minus,0,0);
+        put(controls,new View(this),6,1,0,0);
+        TextView plus=put(controls,button("+",rail,WHITE,()->selection.magnify(1.5f)),46,46,0,0);
+        plus.setTextSize(20);plus.setContentDescription("Увеличить");pad(plus,0,0);
+        put(controls,new View(this),0,1,0,1);
+        TextView info=label(panel,"",13,0xffc7ded4,4);
+        info.setGravity(Gravity.CENTER);info.setSingleLine(true);
+        put(controls,button("Сброс",rail,WHITE,selection::reset),-2,-2,0,0);
+        CheckBox original=new CheckBox(this);
+        original.setText("Сохранить фото целиком");original.setTextSize(14);original.setTextColor(WHITE);
+        original.setButtonTintList(android.content.res.ColorStateList.valueOf(LIME));
+        original.setChecked(true);
+        if(!viewer&&task==null)add(panel,original,2);
+        TextView go=button("Распознать всё",LIME,INK,()->{
+            if(viewer){dialog.dismiss();return;}
+            try{
+                Bitmap part=selection.crop();
+                dialog.dismiss();
+                readSelection(part,original.isChecked()?src:part,task);
+            }catch(IllegalArgumentException|OutOfMemoryError e){toast("Выделите область ещё раз");}
+        });
+        if(!viewer)add(panel,go,5);
+        // Reserve the same row while dragging, so the viewport never jumps under the finger.
+        selection.changed=summary->{
+            if(!info.getText().toString().equals(summary))info.setText(summary);
+            original.setEnabled(!selection.full());original.setAlpha(selection.full()?.55f:1f);
+            String next=selection.full()?"Распознать всё":"Распознать область";
+            if(!go.getText().toString().equals(next))go.setText(next);
+        };
+        l.addOnLayoutChangeListener((v,x,y,r,b,ox,oy,or,ob)->{
+            boolean compact=b-y<dp(480)||r-x>b-y;
+            hint.setVisibility(compact?View.GONE:View.VISIBLE);
+            pad(panel,14,compact?2:10);
+            pad(title,14,compact?0:8);
+        });
+        dialog.setContentView(l);dialog.show();
+        Window window=dialog.getWindow();
+        window.setStatusBarColor(dark);window.setNavigationBarColor(dark);
+        window.getDecorView().setSystemUiVisibility(0);
+        if(Build.VERSION.SDK_INT>=30&&window.getInsetsController()!=null)
+            window.getInsetsController().setSystemBarsAppearance(0,WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
     }
     // Review uses actual line crops. The complete photo stays available even if no text survives.
     void review(String photo, Bitmap source, Photo.Result result){
@@ -367,12 +477,13 @@ public class MainActivity extends Activity {
         if(Build.VERSION.SDK_INT>=35)outer.setFitsSystemWindows(true);
         ScrollView sc=put(outer,new ScrollView(this),-1,0,0,1);
         LinearLayout list=layout(false);pad(list,14,18);sc.addView(list);
-        label(list,"Строки с доски",25,INK,0);
-        label(list,"Оставьте галочки у домашнего задания. Сверьте цифры с фото. Многоточие означает, что часть строки прочитать не удалось.",14,MUTE,7);
+        label(list,"Проверка строк",25,INK,0);
+        label(list,"Отметьте нужные строки. Сверьте числа и пропуски (…) со снимком.",14,MUTE,7);
         ArrayList<CheckBox> marks=new ArrayList<>();
         ArrayList<EditText> fields=new ArrayList<>();
         LinearLayout controls=add(list,layout(true),12);
         put(controls,button("Выбрать всё",SOFT,GREEN,()->{for(CheckBox cb:marks)cb.setChecked(true);}),0,-2,0,1);
+        put(controls,new View(this),8,1,0,0);
         put(controls,button("Снять все",WHITE,GREEN,()->{for(CheckBox cb:marks)cb.setChecked(false);}),0,-2,0,1);
         List<Board.Line> ordered=new ArrayList<>(result.rows);
         ordered.sort(Comparator.comparingInt(l->l.selected?0:1));
@@ -380,15 +491,20 @@ public class MainActivity extends Activity {
         for(Board.Line l:ordered){
             if(!l.selected&&!shown){label(list,"Другие записи на доске",18,INK,18);shown=true;}
             LinearLayout panel=card(list,10);pad(panel,12,10);
-            CheckBox cb=add(panel,new CheckBox(this),0);marks.add(cb);
-            cb.setText(l.check?"Сверьте с фото":"Добавить строку");
-            cb.setTextColor(l.check?0xff984716:GREEN);cb.setChecked(l.selected);
+            LinearLayout row=add(panel,layout(true),0);
+            CheckBox cb=put(row,new CheckBox(this),0,-2,0,1);marks.add(cb);
+            cb.setMinHeight(dp(44));cb.setButtonTintList(android.content.res.ColorStateList.valueOf(GREEN));
+            cb.setOnCheckedChangeListener((v,on)->panel.setAlpha(on?1f:.68f));
+            panel.setAlpha(l.selected?1f:.68f);
+            cb.setText("Строка "+(result.rows.indexOf(l)+1));
+            if(l.check){TextView verify=put(row,text("Проверить",12,0xff884000,true),-2,-2,0,0);pad(verify,10,5);verify.setBackground(bg(0xffffebce,10));}
+            cb.setTextColor(GREEN);cb.setChecked(l.selected);
             Bitmap crop=Bitmap.createBitmap(source,l.x,l.y,l.width(),l.height());
             ImageView img=put(panel,new ImageView(this),-1,76,2,0);
             img.setImageBitmap(crop);img.setScaleType(ImageView.ScaleType.FIT_CENTER);
             img.setContentDescription("Фрагмент доски");click(img,()->preview(photo));
             EditText field=add(panel,new EditText(this),4);fields.add(field);
-            field.setTextSize(17);field.setTextColor(INK);field.setText(Homework.draft(l));field.setHint("Введите текст строки");
+            field.setBackground(bg(PAPER,12));pad(field,12,10);field.setTextSize(16);field.setTextColor(INK);field.setText(Homework.draft(l));field.setHint("Введите текст строки");
             field.addTextChangedListener(new TextWatcher(){
                 public void beforeTextChanged(CharSequence t,int a,int b,int c){}
                 public void onTextChanged(CharSequence t,int a,int b,int c){}
@@ -397,7 +513,7 @@ public class MainActivity extends Activity {
             LinkedHashSet<String> variants=new LinkedHashSet<>();
             Collections.addAll(variants,Homework.draft(l),l.text,l.raw,l.alternative);
             variants.remove("");String[] values=variants.toArray(new String[0]);
-            if(values.length>1)add(panel,button("Варианты чтения",PAPER,GREEN,()->new AlertDialog.Builder(this)
+            if(values.length>1)add(panel,button("Другие варианты  ⌄",WHITE,GREEN,()->new AlertDialog.Builder(this)
                     .setTitle("Выберите вариант").setItems(values,(d,i)->{field.setText(values[i]);cb.setChecked(true);}).show()),4);
         }
         if(!result.printed.isEmpty())add(list,button("Посмотреть текст Tesseract",WHITE,GREEN,()->
@@ -407,6 +523,7 @@ public class MainActivity extends Activity {
         add(list,button("Только фотография",WHITE,GREEN,()->{dialog.dismiss();result.text="";prepare(photo,result);}),10);
         LinearLayout footer=add(outer,layout(true),0);pad(footer,14,10);
         put(footer,button("Отмена",WHITE,GREEN,dialog::cancel),-2,-2,0,0);
+        put(footer,new View(this),8,1,0,0);
         put(footer,button("К заданию   →",GREEN,WHITE,()->{
             StringJoiner joined=new StringJoiner("\n");
             for(Board.Line row:result.rows){int i=ordered.indexOf(row);if(!marks.get(i).isChecked())continue;
@@ -418,6 +535,9 @@ public class MainActivity extends Activity {
         }),0,-2,0,1);
         dialog.setOnCancelListener(d->db.cleanup(photo));
         dialog.setContentView(outer);dialog.show();
+        dialog.getWindow().setStatusBarColor(PAPER);
+        dialog.getWindow().setNavigationBarColor(PAPER);
+        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
     }
     void prepare(String photo,Photo.Result r){
                 List<Task> items=new ArrayList<>();
@@ -460,60 +580,16 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle(title).setMessage(message).setNegativeButton("Отмена",null)
                 .setPositiveButton(action,(d,i)->yes.run()).show();
     }
-    void region(Task t){
-        Bitmap src=Photo.load(this,t.photo,1);
-        if(src==null){toast("Снимок недоступен");return;}
-        Dialog dialog=new Dialog(this,android.R.style.Theme_Material_NoActionBar);
-        LinearLayout l=layout(false);l.setBackgroundColor(0xff132b23);pad(l,14,20);
-        label(l,"Обведите нужные строки пальцем по диагонали",17,WHITE,0);
-        Selection selection=put(l,new Selection(this,src),-1,0,8,1);
-        LinearLayout actions=add(l,layout(true),12);
-        put(actions,button("Отмена",GREEN,WHITE,dialog::dismiss),0,-2,0,1);
-        put(actions,button("Прочитать",LIME,GREEN,()->{
-            Bitmap part=selection.crop();dialog.dismiss();
-            startBusy("Читаем выделенные строки…");
-            worker.execute(()->{
-                try{
-                    Photo.Result r=Photo.board(this,part,n->progress("Читаем строку "+n+"…"));
-                    finishBusy(()->{
-                        if(editing!=t)return;
-                        if(r.text.isEmpty()){toast("Не удалось прочитать фрагмент");return;}
-                        new AlertDialog.Builder(this).setTitle("Распознанный текст").setMessage(r.text)
-                            .setNegativeButton("Отмена",null)
-                            .setNeutralButton("Добавить",(d,i)->body.append((body.length()>0?"\n":"")+r.text))
-                            .setPositiveButton("Заменить",(d,i)->body.setText(r.text)).show();
-                    });
-                }catch(Exception|LinkageError e){finishBusy(()->toast("Не удалось распознать область"));}
-            });
-        }),0,-2,0,1);
-        dialog.setContentView(l);dialog.show();
-    }
-    void preview(String photo){
-        Dialog dialog=new Dialog(this,android.R.style.Theme_Material_NoActionBar);
-        LinearLayout l=layout(false);l.setBackgroundColor(0xff10221c);
-        ImageView img=put(l,new ImageView(this),-1,0,0,1);
-        img.setImageBitmap(Photo.load(this,photo,1));img.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        img.setOnTouchListener(new View.OnTouchListener(){
-            float dx,dy;
-            public boolean onTouch(View v,MotionEvent e){
-                if(e.getAction()==MotionEvent.ACTION_DOWN){
-                    dx=e.getRawX()-v.getTranslationX();dy=e.getRawY()-v.getTranslationY();
-                }
-                if(e.getAction()==MotionEvent.ACTION_MOVE&&v.getScaleX()>1){
-                    float x=v.getWidth()*(v.getScaleX()-1)/2,y=v.getHeight()*(v.getScaleY()-1)/2;
-                    v.setTranslationX(Math.max(-x,Math.min(x,e.getRawX()-dx)));
-                    v.setTranslationY(Math.max(-y,Math.min(y,e.getRawY()-dy)));
-                }
-                return true;
-            }
+    void region(Task t){openPhoto(t.photo,t,false);}
+    void preview(String photo){openPhoto(photo,null,true);}
+    void openPhoto(String photo,Task t,boolean viewer){
+        startBusy("Открываем фото…");
+        worker.execute(()->{
+            try{
+                Bitmap src=Photo.load(this,photo,1);
+                finishBusy(()->{if(src==null)toast("Снимок недоступен");else photoTool(src,t,viewer);});
+            }catch(RuntimeException|OutOfMemoryError ex){finishBusy(()->toast("Не удалось открыть фото"));}
         });
-        LinearLayout tools=add(l,layout(true),0);pad(tools,12,16);
-        put(tools,button("Масштаб",SOFT,GREEN,()->{
-            float scale=img.getScaleX()==1?2:img.getScaleX()==2?4:1;
-            img.setScaleX(scale);img.setScaleY(scale);img.setTranslationX(0);img.setTranslationY(0);
-        }),0,-2,0,1);
-        put(tools,button("Закрыть",GREEN,WHITE,dialog::dismiss),0,-2,0,1);
-        dialog.setContentView(l);dialog.show();
     }
     void editor(Task t){
         editing=t;page();
@@ -524,8 +600,13 @@ public class MainActivity extends Activity {
             ImageView image=put(content,new ImageView(this),-1,160,14,0);image.setBackground(bg(0xff20362d,15));
             image.setImageBitmap(Photo.load(this,t.photo,2));image.setScaleType(ImageView.ScaleType.FIT_CENTER);
             image.setClipToOutline(true);image.setContentDescription("Увеличить фото");click(image,()->preview(t.photo));
+            LinearLayout editTools=add(content,layout(true),7);
+            put(editTools,button("Увеличить",WHITE,GREEN,()->preview(t.photo)),0,-2,0,1);
+            put(editTools,new View(this),8,1,0,0);
+            put(editTools,button("Выделить область",SOFT,GREEN,()->region(t)),0,-2,0,1.45f);
         }
-        TextView hint=t.reason.isEmpty()?null:label(content,t.reason,14,GREEN,12);
+        TextView hint=t.reason.isEmpty()?null:label(content,t.reason,14,GREEN,10);
+        if(hint!=null){hint.setBackground(bg(SOFT,14));pad(hint,12,10);}
         label(content,"Предмет",14,MUTE,16);
         TextView subject=add(content,button(t.subject+"  ⌄",WHITE,INK,()->{}),5);
         label(content,"Срок сдачи",14,MUTE,12);
@@ -566,9 +647,6 @@ public class MainActivity extends Activity {
         body.setMinLines(3);body.setTextSize(17);body.setTextColor(INK);body.setBackground(bg(WHITE,16));
         pad(body,14,14);body.setHint("Упражнение, страницы, заметки…");body.setText(t.body);
         body.setFilters(new InputFilter[]{new InputFilter.LengthFilter(12000)});
-        if(t.photo!=null){
-            add(content,button("Прочитать участок фото",SOFT,GREEN,()->region(t)),12);
-        }
         if(t.id!=0){
             add(content,button("Удалить задание",WHITE,RED,()->confirm("Удалить задание?","Восстановить запись будет нельзя.","Удалить",()->{db.remove(t);render();})),16);
         }else if(!drafts.isEmpty())add(content,button("Пропустить этот фрагмент",WHITE,GREEN,()->editor(drafts.remove())),12);

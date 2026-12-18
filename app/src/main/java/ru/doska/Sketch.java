@@ -50,8 +50,16 @@ final class Sketch extends View {
             for(int i=9;i<=17;i+=8){c.drawLine(i,2,i,5,p);c.drawLine(i,21,i,24,p);c.drawLine(2,i,5,i,p);c.drawLine(21,i,24,i,p);}
         }else if(type==5){
             c.drawRoundRect(2,6,24,22,4,4,p);c.drawCircle(13,14,5,p);c.drawLine(10,3,16,3,p);
+        }else if(type==8){
+            c.drawRoundRect(3,3,23,23,4,4,p);
+            c.drawCircle(9,9,2,p);c.drawLine(4,20,10,14,p);c.drawLine(10,14,14,18,p);
+            c.drawLine(13,17,19,11,p);c.drawLine(19,11,23,15,p);
+        }else if(type==9){
+            Path q=new Path();q.moveTo(4,22);q.lineTo(5,16);q.lineTo(18,3);q.lineTo(23,8);q.lineTo(10,21);q.close();
+            c.drawPath(q,p);c.drawLine(15,6,20,11,p);c.drawLine(15,22,23,22,p);
         }else if(type==6){
-            c.drawCircle(13,13,10,p);c.drawLine(8,13,12,17,p);c.drawLine(12,17,18,9,p);
+            box(c,2,2,22,22,11,tint);pen(0xffffffff,2);
+            c.drawLine(8,13,12,17,p);c.drawLine(12,17,18,9,p);
         }else c.drawCircle(13,13,10,p);
     }
 }
