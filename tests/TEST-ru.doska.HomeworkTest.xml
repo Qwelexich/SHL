@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="ru.doska.HomeworkTest" tests="4" skipped="0" failures="0" errors="0" timestamp="2026-12-18T06:29:38" hostname="local" time="0.046">
+  <properties/>
+  <testcase name="avoidChangingExamples" classname="ru.doska.HomeworkTest" time="0.012"/>
+  <testcase name="notes" classname="ru.doska.HomeworkTest" time="0.011"/>
+  <testcase name="scope" classname="ru.doska.HomeworkTest" time="0.02"/>
+  <testcase name="consecutive" classname="ru.doska.HomeworkTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

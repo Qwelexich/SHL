@@ -44,7 +44,34 @@ final class Photo {
         new Canvas(dst).drawBitmap(b,0,0,paint);
         return dst;
     }
-    static class Result {String text="";int confidence;}
+    static class Result {
+        String text="",printed="";
+        int confidence;
+        List<Board.Line> rows=Collections.emptyList();
+        boolean english;
+    }
+    static Result board(Context c,Bitmap b,java.util.function.IntConsumer progress){
+        Result r;
+        try{r=ocr(c,b);}catch(Exception|LinkageError ex){r=new Result();}
+        r.printed=r.text;
+        if(r.confidence>=86&&r.text.matches("(?s).*[А-Яа-я]{4,}.*"))return r;
+        try{
+            int w=b.getWidth(),h=b.getHeight();
+            int[] p=new int[w*h];b.getPixels(p,0,w,0,0,w,h);
+            List<Board.Line> rows=new Board(p,w,h,c.getAssets()::open).read(progress);
+            StringJoiner joined=new StringJoiner("\n");
+            int englishWords=0;
+            for(Board.Line l:rows){
+                if(l.selected)joined.add(Homework.draft(l));
+                if(l.score>86)for(String word:l.raw.toLowerCase(Locale.ROOT).split("[^a-z]+"))
+                    if(word.matches("the|what|whose|is|it|this|my|you|we|does|do|she|has|he|have|yes|no|question|answer|to|in|a|an|are|can|they|book|english|workbook"))englishWords++;
+            }
+            if(!rows.isEmpty()){
+                r.rows=rows;r.english=englishWords>=3;r.text=joined.toString();r.confidence=65;
+            }
+        }catch(Exception|LinkageError ex){android.util.Log.w("Doska","Board OCR failed",ex);}
+        return r;
+    }
     static Result ocr(Context c,Bitmap input)throws IOException{
         File dir=new File(c.getFilesDir(),"tessdata");dir.mkdirs();
         for(String file:new String[]{"rus.traineddata","eng.traineddata"}){

@@ -268,7 +268,7 @@ public class MainActivity extends Activity {
         label(pane,"Qwen2.5 1.5B",25,WHITE,12);
         label(pane,"Instruct   /   Q4_K_M   /   1,12 ГБ",14,WHITE,7);
         label(content,"Как это работает",20,INK,22);
-        label(content,"Tesseract читает русский и английский текст. Если в задании нет названия предмета, Qwen определяет его по смыслу. Даты и номера упражнений модель не переписывает.",16,MUTE,8);
+        label(content,"PaddleOCR выделяет строки и читает почерк. Tesseract помогает с печатным текстом. Если в задании нет названия предмета, Qwen определяет его по смыслу. Даты и номера упражнений модель не переписывает.",16,MUTE,8);
         if(!ok){
             label(content,"Скачайте файл в браузере или перенесите его с компьютера. Затем выберите файл GGUF. Для копии потребуется ещё 1,12 ГБ. До установки действуют ключевые слова.",15,MUTE,14);
             add(content,button("Выбрать файл GGUF",GREEN,WHITE,()->file(3,"*/*")),18);
@@ -351,9 +351,75 @@ public class MainActivity extends Activity {
             try{
                 Bitmap bitmap=Photo.read(this,uri);
                 String photo=Photo.save(this,bitmap);
-                Photo.Result r;
-                try{r=Photo.ocr(this,bitmap);}catch(Exception|LinkageError e){r=new Photo.Result();}
-                bitmap.recycle();
+                Photo.Result r=Photo.board(this,bitmap,n->progress("Читаем строку "+n+"…"));
+                finishBusy(()->{
+                    if(r.rows.isEmpty())prepare(photo,r);
+                    else review(photo,bitmap,r);
+                });
+            }catch(Exception|OutOfMemoryError e){android.util.Log.e("Doska","Photo processing",e);finishBusy(()->toast("Не удалось открыть снимок. Проверьте файл и свободное место."));}
+            finally{if(Capture.URI.equals(uri))new File(getCacheDir(),"board.jpg").delete();}
+        });
+    }
+    // Review uses actual line crops. The complete photo stays available even if no text survives.
+    void review(String photo, Bitmap source, Photo.Result result){
+        Dialog dialog=new Dialog(this,android.R.style.Theme_Material_Light_NoActionBar);
+        LinearLayout outer=layout(false);outer.setBackgroundColor(PAPER);
+        if(Build.VERSION.SDK_INT>=35)outer.setFitsSystemWindows(true);
+        ScrollView sc=put(outer,new ScrollView(this),-1,0,0,1);
+        LinearLayout list=layout(false);pad(list,14,18);sc.addView(list);
+        label(list,"Строки с доски",25,INK,0);
+        label(list,"Оставьте галочки у домашнего задания. Сверьте цифры с фото. Многоточие означает, что часть строки прочитать не удалось.",14,MUTE,7);
+        ArrayList<CheckBox> marks=new ArrayList<>();
+        ArrayList<EditText> fields=new ArrayList<>();
+        LinearLayout controls=add(list,layout(true),12);
+        put(controls,button("Выбрать всё",SOFT,GREEN,()->{for(CheckBox cb:marks)cb.setChecked(true);}),0,-2,0,1);
+        put(controls,button("Снять все",WHITE,GREEN,()->{for(CheckBox cb:marks)cb.setChecked(false);}),0,-2,0,1);
+        List<Board.Line> ordered=new ArrayList<>(result.rows);
+        ordered.sort(Comparator.comparingInt(l->l.selected?0:1));
+        boolean shown=false;
+        for(Board.Line l:ordered){
+            if(!l.selected&&!shown){label(list,"Другие записи на доске",18,INK,18);shown=true;}
+            LinearLayout panel=card(list,10);pad(panel,12,10);
+            CheckBox cb=add(panel,new CheckBox(this),0);marks.add(cb);
+            cb.setText(l.check?"Сверьте с фото":"Добавить строку");
+            cb.setTextColor(l.check?0xff984716:GREEN);cb.setChecked(l.selected);
+            Bitmap crop=Bitmap.createBitmap(source,l.x,l.y,l.width(),l.height());
+            ImageView img=put(panel,new ImageView(this),-1,76,2,0);
+            img.setImageBitmap(crop);img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            img.setContentDescription("Фрагмент доски");click(img,()->preview(photo));
+            EditText field=add(panel,new EditText(this),4);fields.add(field);
+            field.setTextSize(17);field.setTextColor(INK);field.setText(Homework.draft(l));field.setHint("Введите текст строки");
+            field.addTextChangedListener(new TextWatcher(){
+                public void beforeTextChanged(CharSequence t,int a,int b,int c){}
+                public void onTextChanged(CharSequence t,int a,int b,int c){}
+                public void afterTextChanged(Editable t){cb.setChecked(true);}
+            });
+            LinkedHashSet<String> variants=new LinkedHashSet<>();
+            Collections.addAll(variants,Homework.draft(l),l.text,l.raw,l.alternative);
+            variants.remove("");String[] values=variants.toArray(new String[0]);
+            if(values.length>1)add(panel,button("Варианты чтения",PAPER,GREEN,()->new AlertDialog.Builder(this)
+                    .setTitle("Выберите вариант").setItems(values,(d,i)->{field.setText(values[i]);cb.setChecked(true);}).show()),4);
+        }
+        if(!result.printed.isEmpty())add(list,button("Посмотреть текст Tesseract",WHITE,GREEN,()->
+                new AlertDialog.Builder(this).setTitle("Альтернативное чтение").setMessage(result.printed)
+                .setPositiveButton("Использовать",(d,i)->{dialog.dismiss();result.text=result.printed;prepare(photo,result);})
+                .setNegativeButton("Назад",null).show()),12);
+        add(list,button("Только фотография",WHITE,GREEN,()->{dialog.dismiss();result.text="";prepare(photo,result);}),10);
+        LinearLayout footer=add(outer,layout(true),0);pad(footer,14,10);
+        put(footer,button("Отмена",WHITE,GREEN,dialog::cancel),-2,-2,0,0);
+        put(footer,button("К заданию   →",GREEN,WHITE,()->{
+            StringJoiner joined=new StringJoiner("\n");
+            for(Board.Line row:result.rows){int i=ordered.indexOf(row);if(!marks.get(i).isChecked())continue;
+                String val=fields.get(i).getText().toString().trim();if(!val.isEmpty())joined.add(val);
+            }
+            result.text=joined.toString();
+            if(result.text.isEmpty()){toast("Отметьте строки или выберите «Только фотография»");return;}
+            dialog.dismiss();prepare(photo,result);
+        }),0,-2,0,1);
+        dialog.setOnCancelListener(d->db.cleanup(photo));
+        dialog.setContentView(outer);dialog.show();
+    }
+    void prepare(String photo,Photo.Result r){
                 List<Task> items=new ArrayList<>();
                 LocalDate now=LocalDate.now();
                 List<String> blocks=Parser.split(r.text);
@@ -363,6 +429,9 @@ public class MainActivity extends Activity {
                     Task t=new Task();t.photo=photo;t.body=block;
                     String sub=Parser.explicit(block);
                     String reason="Предмет с доски";
+                    if(sub==null&&r.english&&!block.isEmpty()){
+                        sub="Английский язык";reason="По английским фразам на доске";
+                    }
                     if(sub==null){
                         if(Brain.ready(this)&&!block.isEmpty()){
                             t.predict=true;
@@ -382,13 +451,10 @@ public class MainActivity extends Activity {
                         reason+=m==0?" · Предлагаем завтра":" · По расписанию";
                     }else reason+=" · Дата с доски";
                     t.due=due;
-                    t.reason=block.isEmpty()?"Текст не удалось прочитать. Введите его вручную.":reason+(r.confidence<70?"\nНизкая уверенность. Проверьте текст.":"");
+                    t.reason=block.isEmpty()?"Можно сохранить фото без текста или добавить заметку.":reason+(r.confidence<70?"\nНизкая уверенность. Проверьте текст.":"");
                     items.add(t);
                 }
-                finishBusy(()->{drafts.addAll(items);editor(drafts.remove());});
-            }catch(Exception|OutOfMemoryError e){android.util.Log.e("Doska","Photo processing",e);finishBusy(()->toast("Не удалось открыть снимок. Проверьте файл и свободное место."));}
-            finally{if(Capture.URI.equals(uri))new File(getCacheDir(),"board.jpg").delete();}
-        });
+                drafts.addAll(items);editor(drafts.remove());
     }
     void confirm(String title,String message,String action,Runnable yes){
         new AlertDialog.Builder(this).setTitle(title).setMessage(message).setNegativeButton("Отмена",null)
@@ -408,7 +474,7 @@ public class MainActivity extends Activity {
             startBusy("Читаем выделенные строки…");
             worker.execute(()->{
                 try{
-                    Photo.Result r=Photo.ocr(this,part);
+                    Photo.Result r=Photo.board(this,part,n->progress("Читаем строку "+n+"…"));
                     finishBusy(()->{
                         if(editing!=t)return;
                         if(r.text.isEmpty()){toast("Не удалось прочитать фрагмент");return;}
@@ -509,6 +575,7 @@ public class MainActivity extends Activity {
         LinearLayout bar=add(root,layout(true),0);pad(bar,18,10);
         put(bar,button(drafts.isEmpty()?"Сохранить":"Сохранить   ·   ещё "+drafts.size(),GREEN,WHITE,()->{
             String value=body.getText().toString().trim();
+            if(value.isEmpty()&&t.photo!=null)value="Задание на фото";
             if(value.isEmpty()){body.setError("Введите задание");body.requestFocus();return;}
             t.body=value;
             try{db.save(t);}catch(android.database.SQLException e){toast("Не удалось сохранить задание. Проверьте свободное место.");return;}
