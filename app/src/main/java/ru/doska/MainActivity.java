@@ -96,7 +96,7 @@ public class MainActivity extends Activity {
         }
         setContentView(root);
         if(state!=null){
-            day=LocalDate.parse(state.getString("day"));tab=state.getInt("tab");
+            day=LocalDate.parse(state.getString("day"));tab=state.getInt("tab");scheduleDay=state.getInt("scheduleDay",scheduleDay);
             ArrayList<Bundle> pending=state.getParcelableArrayList("pending");
             if(pending!=null)for(Bundle item:pending){
                 Task t=new Task();t.subject=item.getString("subject");t.body=item.getString("body");
@@ -109,7 +109,7 @@ public class MainActivity extends Activity {
         if(!drafts.isEmpty())editor(drafts.remove());else render();
     }
     @Override protected void onSaveInstanceState(Bundle out){
-        super.onSaveInstanceState(out);out.putString("day",day.toString());out.putInt("tab",tab);
+        super.onSaveInstanceState(out);out.putString("day",day.toString());out.putInt("tab",tab);out.putInt("scheduleDay",scheduleDay);
         ArrayDeque<Task> all=new ArrayDeque<>(drafts);
         if(editing!=null){editing.body=body.getText().toString();all.addFirst(editing);}
         ArrayList<Bundle> pending=new ArrayList<>();
@@ -218,7 +218,14 @@ public class MainActivity extends Activity {
         LinearLayout line=add(box,layout(true),0);
         LinearLayout info=put(line,layout(false),0,-2,0,1);
         int[] tones={0xffe1f1cc,0xffdcecfb,0xffffe7d3,0xffebe4ff,0xffffedb8};
-        TextView tag=put(info,text(t.subject,14,INK,true),-2,-2,0,0);
+        LinearLayout caption=add(info,layout(true),0);
+        String cabinet=timetable().roomFor(t.due.getDayOfWeek().getValue(),t.subject);
+        TextView tag=put(caption,text(t.subject,14,INK,true),-2,-2,0,0);
+        if(!cabinet.isEmpty()){
+            tag.setMaxWidth(dp(150));
+            TextView room=put(caption,text("каб. "+cabinet,13,GREEN,true),0,-2,0,1);
+            room.setGravity(Gravity.END);
+        }
         tag.setBackground(bg(tones[Math.floorMod(t.subject.hashCode(),tones.length)],10));pad(tag,10,5);
         TextView desc=label(info,t.body,16,t.done?MUTE:INK,8);
         desc.setMaxLines(5);desc.setEllipsize(TextUtils.TruncateAt.END);
@@ -281,14 +288,146 @@ public class MainActivity extends Activity {
         prefs.edit().putStringSet("lessons",rows).apply();
         render();
     }
+    File scheduleModel(){return ScheduleModel.file(getFilesDir());}
+    View importPanel(){
+        boolean ready=scheduleModel().length()==ScheduleModel.SIZE;
+        LinearLayout panel=card(content,14);panel.setBackground(bg(GREEN,20));
+        label(panel,"Расписание со скриншота",19,WHITE,0);
+        label(panel,ready?"Выберите снимок одного дня. Перед добавлением можно исправить строки.":"Нужна модель на 2,5 МБ. Скачивается один раз с Hugging Face. Скриншот остаётся на телефоне.",14,WHITE,7);
+        add(panel,button(ready?"Выбрать скриншот":"Скачать модель · 2,5 МБ",LIME,GREEN,()->{
+            if(ready)file(3,"image/*");else installSchedule(null);
+        }),12);
+        TextView link=add(panel,button(ready?"Удалить модель":"Установить из файла",GREEN,WHITE,()->{
+            if(!ready){file(4,"*/*");return;}
+            confirm("Удалить модель?","Уроки и кабинеты сохранятся. Для нового импорта модель можно скачать снова.","Удалить",()->{
+                if(!scheduleModel().delete())toast("Не удалось удалить файл");
+                render();
+            });
+        }),3);
+        link.setTextSize(13);pad(link,4,4);link.setMinHeight(dp(40));
+        return panel;
+    }
+    void installSchedule(Uri uri){
+        startBusy(uri==null?"Соединяемся с Hugging Face…":"Проверяем файл…");
+        worker.execute(()->{
+            try{
+                if(uri==null)ScheduleModel.download(scheduleModel(),n->progress("Загрузка модели · "+n+" %"));
+                else try(InputStream in=getContentResolver().openInputStream(uri)){
+                    ScheduleModel.install(in,scheduleModel(),n->progress("Проверка модели · "+n+" %"));
+                }
+                finishBusy(()->{render();toast("Модель готова. Выберите скриншот.");});
+            }catch(IOException|RuntimeException e){
+                finishBusy(()->new AlertDialog.Builder(this).setTitle("Модель не установлена")
+                        .setMessage(uri==null?"Проверьте интернет или выберите скачанный файл inference.onnx для Доски 0.6.":"Файл не совпадает с версией для Доски 0.6. Выберите оригинальный файл inference.onnx.")
+                        .setPositiveButton("Повторить",(d,w)->installSchedule(null))
+                        .setNeutralButton("Из файла",(d,w)->file(4,"*/*")).setNegativeButton("Закрыть",null).show());
+            }
+        });
+    }
+    void importSchedule(Uri uri){
+        int day=scheduleDay;
+        startBusy("Читаем уроки и кабинеты…");
+        worker.execute(()->{
+            try{
+                Bitmap bitmap=Photo.read(this,uri);
+                int w=bitmap.getWidth(),h=bitmap.getHeight();
+                int[] pixels=new int[w*h];
+                bitmap.getPixels(pixels,0,w,0,0,w,h);bitmap.recycle();
+                ScheduleReader.Result result=new ScheduleReader(pixels,w,h,getAssets().open("schedule.txt")).scan(scheduleModel(),day);
+                finishBusy(()->{
+                    if(result.rows.isEmpty())toast("Уроков не видно. Выберите снимок с названием и временем под ним.");
+                    else reviewSchedule(result);
+                });
+            }catch(Exception|LinkageError|OutOfMemoryError e){
+                finishBusy(()->toast("Не удалось прочитать расписание. Попробуйте снимок одного дня."));
+            }
+        });
+    }
+    void reviewSchedule(ScheduleReader.Result result){
+        LinearLayout form=layout(false);pad(form,16,10);
+        label(form,"Проверьте день и время",20,INK,4);
+        label(form,result.day==0?"День не распознан. Выбран день из расписания.":"День определён по снимку. Вы можете изменить его.",14,MUTE,5);
+        Spinner dayPicker=add(form,new Spinner(this),4);
+        ArrayAdapter<String> days=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,
+            new String[]{"Понедельник","Вторник","Среда","Четверг","Пятница","Суббота","Воскресенье"});
+        days.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        dayPicker.setAdapter(days);dayPicker.setSelection((result.day==0?scheduleDay:result.day)-1);
+        dayPicker.setMinimumHeight(dp(48));
+        label(form,"Нажмите на урок для правки. Снимите отметку, чтобы пропустить его.",13,MUTE,4);
+        List<CheckBox> enabled=new ArrayList<>();
+        for(int i=0;i<result.rows.size();i++){
+            int index=i;
+            LinearLayout row=add(form,layout(true),7);row.setBackground(bg(SOFT,14));pad(row,4,3);
+            CheckBox check=put(row,new CheckBox(this),44,52,0,0);check.setChecked(true);
+            enabled.add(check);
+            LinearLayout entry=put(row,layout(true),0,-2,0,1);pad(entry,4,8);
+            LinearLayout detail=put(entry,layout(false),0,-2,0,1);
+            TextView name=label(detail,"",15,INK,0);name.setTypeface(Typeface.DEFAULT_BOLD);
+            TextView range=label(detail,"",14,MUTE,3);
+            TextView room=put(entry,text("",14,GREEN,true),-2,-2,0,0);
+            room.setMaxWidth(dp(80));pad(room,5,4);
+            Runnable refresh=()->{
+                Timetable.Lesson item=result.rows.get(index);
+                name.setText(item.subject);range.setText(item.range());
+                room.setText(item.room.isEmpty()?"—":item.room);
+                check.setContentDescription("Добавить "+item.subject+" "+item.range());
+            };
+            refresh.run();
+            click(entry,()->editLesson(result.rows.get(index),result.rows.get(index).start,
+                dayPicker.getSelectedItemPosition()+1,newItem->{result.rows.set(index,newItem);refresh.run();}));
+        }
+        ScrollView scroller=new ScrollView(this);scroller.addView(form);
+        AlertDialog dialog=new AlertDialog.Builder(this).setView(scroller).setNegativeButton("Отмена",null)
+                .setPositiveButton("Добавить",null).show();
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
+            int day=dayPicker.getSelectedItemPosition()+1;
+            List<Timetable.Lesson> chosen=new ArrayList<>();
+            for(int i=0;i<enabled.size();i++)if(enabled.get(i).isChecked())chosen.add(result.rows.get(i));
+            if(chosen.isEmpty()){toast("Отметьте хотя бы один урок");return;}
+            Timetable.Merge merged=timetable().merge(day,chosen);
+            if(merged.overlap){toast("Уроки на снимке пересекаются. Исправьте время или снимите отметку.");return;}
+            if(merged.added==0){toast("Эти уроки уже есть в расписании");return;}
+            Runnable save=()->{
+                prefs.edit().putStringSet("lessons",merged.records).apply();
+                scheduleDay=day;dialog.dismiss();render();
+                toast("Добавлено уроков · "+merged.added+(merged.duplicates>0?"   Повторов · "+merged.duplicates:""));
+            };
+            if(merged.removed.isEmpty())save.run();
+            else{
+                StringJoiner names=new StringJoiner("\n");
+                for(Timetable.Lesson l:merged.removed)names.add(l.range()+"  "+l.subject);
+                confirm("Заменить уроки?","По времени совпадают и будут удалены следующие уроки\n\n"+names,"Заменить",save);
+            }
+        });
+    }
+    String[] availableSubjects(){
+        Set<String> items=new LinkedHashSet<>(Arrays.asList(Parser.SUBJECTS));
+        items.remove("Другое");
+        for(Timetable.Lesson l:timetable().lessons)items.add(l.subject);
+        items.add("Другое");
+        return items.toArray(new String[0]);
+    }
     void lessonDialog(Timetable.Lesson old,int start){
+        editLesson(old,start,scheduleDay,null);
+    }
+    void editLesson(Timetable.Lesson old,int start,int lessonDay,java.util.function.Consumer<Timetable.Lesson> review){
         LinearLayout form=layout(false);pad(form,22,10);
-        String[] names=Arrays.copyOf(Parser.SUBJECTS,Parser.SUBJECTS.length-1);
-        String[] selected={old==null?null:old.subject};
-        TextView subject=add(form,button(old==null?"Выбрать предмет  ⌄":old.subject,SOFT,GREEN,()->{}),6);
-        click(subject,()->new AlertDialog.Builder(this).setTitle("Предмет").setItems(names,(d,i)->{
-            selected[0]=names[i];subject.setText(selected[0]);
-        }).show());
+        String[] available=availableSubjects();
+        String[] names=Arrays.copyOf(available,available.length-1);
+        label(form,"Предмет",14,MUTE,4);
+        LinearLayout fieldsRow=add(form,layout(true),4);
+        EditText subject=put(fieldsRow,new EditText(this),0,-2,0,1);
+        subject.setHint("Название");subject.setSingleLine();subject.setTextSize(16);
+        subject.setFilters(new InputFilter[]{new InputFilter.LengthFilter(64)});
+        if(old!=null)subject.setText(old.subject);
+        TextView choose=put(fieldsRow,button("Список",SOFT,GREEN,()->new AlertDialog.Builder(this).setTitle("Предмет")
+                .setItems(names,(d,i)->subject.setText(names[i])).show()),-2,-2,0,0);
+        choose.setTextSize(14);
+        label(form,"Кабинет",14,MUTE,12);
+        EditText room=add(form,new EditText(this),3);
+        room.setHint("Например, 204 или 7Б");room.setTextSize(16);room.setSingleLine();
+        room.setFilters(new InputFilter[]{new InputFilter.LengthFilter(14)});
+        if(old!=null)room.setText(old.room);
         int[] bounds={start,old==null?Math.min(1439,start+45):old.end};
         LinearLayout captions=add(form,layout(true),18),times=add(form,layout(true),6);
         TextView[] fields=new TextView[2];
@@ -310,15 +449,19 @@ public class MainActivity extends Activity {
             }),0,-2,0,1);
         }
         TextView error=label(form,"",14,RED,8);error.setVisibility(View.GONE);
-        AlertDialog.Builder builder=new AlertDialog.Builder(this).setTitle(SHORT[scheduleDay-1]+"  ·  "+(old==null?"Новый урок":"Изменить урок"))
-            .setView(form).setPositiveButton("Сохранить",null).setNegativeButton("Отмена",null);
-        if(old!=null)builder.setNeutralButton("Удалить",(d,w)->confirm("Удалить урок?",old.subject+" · "+old.range(),"Удалить",()->changeLesson(old,null)));
+        ScrollView scrollForm=new ScrollView(this);scrollForm.addView(form);
+        AlertDialog.Builder builder=new AlertDialog.Builder(this).setTitle(SHORT[lessonDay-1]+"  ·  "+(old==null?"Новый урок":"Изменить урок"))
+            .setView(scrollForm).setPositiveButton("Сохранить",null).setNegativeButton("Отмена",null);
+        if(old!=null&&review==null)builder.setNeutralButton("Удалить",(d,w)->confirm("Удалить урок?",old.subject+" · "+old.range(),"Удалить",()->changeLesson(old,null)));
         AlertDialog dlg=builder.show();
         dlg.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
             error.setVisibility(View.VISIBLE);
-            if(selected[0]==null){error.setText("Выберите предмет");return;}
+            String name=subject.getText().toString().trim(),cabinet=room.getText().toString().trim();
+            if(cabinet.contains("|")){error.setText("Уберите символ | из кабинета");return;}
+            if(!Timetable.validName(name)){error.setText("Введите название предмета без символа |");return;}
             if(bounds[0]>=bounds[1]){error.setText("Конец урока должен быть позже начала");return;}
-            Timetable.Lesson lesson=new Timetable.Lesson(scheduleDay,bounds[0],bounds[1],selected[0]);
+            Timetable.Lesson lesson=new Timetable.Lesson(lessonDay,bounds[0],bounds[1],name,cabinet);
+            if(review!=null){dlg.dismiss();review.accept(lesson);return;}
             Timetable.Lesson conflict=timetable().conflict(lesson,old);
             if(conflict!=null){error.setText("В это время уже есть урок · "+conflict.subject+" "+conflict.range());return;}
             dlg.dismiss();changeLesson(old,lesson);
@@ -329,7 +472,9 @@ public class MainActivity extends Activity {
         return m==0?"Выбрать дни":j.toString();
     }
     void schedule(){
-        label(content,"Время уроков",29,INK,2);
+        LinearLayout title=add(content,layout(true),2);
+        put(title,text("Расписание",26,INK,true),0,-2,0,1);
+        TextView quick=put(title,button("Импорт",SOFT,GREEN,()->{}),-2,-2,0,0);
         label(content,"По дню недели и времени съёмки подберём предмет. Нажмите на урок, чтобы изменить его.",15,MUTE,8);
         LinearLayout week=add(content,layout(true),16);
         for(int i=1;i<=7;i++){
@@ -344,17 +489,28 @@ public class MainActivity extends Activity {
         for(Timetable.Lesson lesson:table.lessons)if(lesson.day==scheduleDay){
             empty=false;next=lesson.end+10;
             LinearLayout row=card(content,9);row.setOrientation(0);row.setGravity(Gravity.CENTER_VERTICAL);
-            put(row,text(lesson.range(),14,GREEN,true),116,-2,0,0);
-            put(row,text(lesson.subject,16,INK,true),0,-2,0,1);
+            LinearLayout details=put(row,layout(false),0,-2,0,1);
+            label(details,lesson.subject,17,INK,0).setTypeface(Typeface.DEFAULT_BOLD);
+            label(details,lesson.range(),14,MUTE,4);
+            if(!lesson.room.isEmpty()){
+                TextView room=put(row,text(lesson.room,16,GREEN,true),-2,-2,0,0);
+                room.setContentDescription("Кабинет "+lesson.room);room.setMaxWidth(dp(104));
+                room.setBackground(bg(SOFT,11));pad(room,11,7);
+            }
             put(row,text(" ›",20,MUTE,false),-2,-2,0,0);
             click(row,()->lessonDialog(lesson,lesson.start));
         }
         if(empty)label(content,"На этот день уроков пока нет",15,MUTE,20);
         int start=next>1394?480:next;
         add(content,button("+  Добавить урок",GREEN,WHITE,()->lessonDialog(null,start)),14);
+        View panel=importPanel();
+        click(quick,()->{
+            if(scheduleModel().length()==ScheduleModel.SIZE)file(3,"image/*");
+            else scroll.smoothScrollTo(0,Math.max(0,panel.getTop()-dp(18)));
+        });
         label(content,"Дополнительные дни",21,INK,24);
         label(content,"Здесь можно указать дни без времени, в том числе из старого расписания. Они влияют только на срок сдачи. Уроки со временем учитываются автоматически.",14,MUTE,6);
-        for(String subject:Parser.SUBJECTS){
+        for(String subject:availableSubjects()){
             LinearLayout row=card(content,9);row.setOrientation(0);row.setGravity(Gravity.CENTER_VERTICAL);
             int[] colors={0xff75b792,0xffe3af54,0xffb3a5db,0xff6faaca,0xffe38e6a};
             put(row,new View(this),5,27,0,0).setBackground(bg(colors[Math.floorMod(subject.hashCode(),5)],4));
@@ -375,7 +531,7 @@ public class MainActivity extends Activity {
     void settings(){
         label(content,"Сканирование",28,INK,2);
         LinearLayout pane=card(content,18);pane.setBackground(bg(GREEN,22));
-        label(pane,"●  Офлайн   /   0.5",14,LIME,0);
+        label(pane,"●  Офлайн   /   0.6",14,LIME,0);
         label(pane,"С доски в дневник",23,WHITE,12);
         label(pane,"Обведите задание или коснитесь строки. Модели читают почерк, сокращения и отдельные знаки. Если варианты цифр расходятся, строка проходит дополнительную проверку. Сверьте слова и номера с фото.",15,WHITE,10);
         label(content,"Предмет по времени",20,INK,22);
@@ -390,7 +546,7 @@ public class MainActivity extends Activity {
             })),10);
         }
         label(content,"Конфиденциальность",19,INK,23);
-        label(content,"Фото, задания и вычисления остаются на устройстве. У приложения нет доступа в интернет. При удалении приложения журнал будет стёрт.",15,MUTE,8);
+        label(content,"Фото, задания и вычисления остаются на устройстве. Интернет нужен только для скачивания модели расписания по вашей команде. При удалении приложения журнал будет стёрт.",15,MUTE,8);
         add(content,button("О компонентах",SOFT,GREEN,()->{
             try(InputStream in=getAssets().open("NOTICE.txt");ByteArrayOutputStream data=new ByteArrayOutputStream()){
                 byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1)data.write(b,0,n);
@@ -416,6 +572,8 @@ public class MainActivity extends Activity {
         Uri uri=request==2?Capture.URI:data==null?null:data.getData();
         if(uri==null)return;
         if(request==1||request==2)scan(uri);
+        else if(request==3)importSchedule(uri);
+        else if(request==4)installSchedule(uri);
     }
     void startBusy(String msg){
         busy=true;
@@ -717,9 +875,9 @@ public class MainActivity extends Activity {
             task=t;this.subject=subject;this.due=due;this.hint=hint;this.fixed=fixed;
             body.addTextChangedListener(this);
         }
-        void choose(int id){
+        void choose(String name){
             task.manualSubject=true;
-            update(Parser.SUBJECTS[id],"Предмет выбран вручную");
+            update(name,"Предмет выбран вручную");
         }
         void byTime(){
             Timetable.Lesson lesson=timetable().at(task.stamp);
@@ -788,8 +946,9 @@ public class MainActivity extends Activity {
         boolean[] fixed={t.manualDate||t.id!=0||(t.photo!=null&&!t.automaticDate)};
         click(due,()->pick(t.due,d->{t.due=d;t.manualDate=true;t.automaticDate=false;fixed[0]=true;due.setText(dateName(d)+"  ⌄");}));
         EditorPrediction prediction=new EditorPrediction(t,subject,due,hint,fixed);
+        String[] choices=availableSubjects();
         click(subject,()->new AlertDialog.Builder(this).setTitle("Предмет")
-                .setItems(Parser.SUBJECTS,(dialog,i)->prediction.choose(i)).show());
+                .setItems(choices,(dialog,i)->prediction.choose(choices[i])).show());
         click(suggest,prediction::byTime);
         if(t.id!=0){
             add(content,button("Удалить задание",WHITE,RED,()->confirm("Удалить задание?","Восстановить запись будет нельзя.","Удалить",()->{db.remove(t);render();})),16);
