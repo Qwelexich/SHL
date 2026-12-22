@@ -4,6 +4,13 @@ import static org.junit.Assert.*;
 import java.time.*;
 
 public class ParserTest {
+    @Test public void copiesIgnoreCaseAndSpacingButRetainNumberGroups(){
+        assertEquals(Parser.duplicateKey("Решить уравнения № 301, 302."),
+                Parser.duplicateKey("  решить УРАВНЕНИЯ\n№301,302  "));
+        assertNotEquals(Parser.duplicateKey("№ 7, 8"),Parser.duplicateKey("№ 78"));
+        assertNotEquals(Parser.duplicateKey("упр. 19"),Parser.duplicateKey("упр. 20"));
+        assertNotEquals(Parser.duplicateKey("прочитать § 11"),Parser.duplicateKey("выучить § 11"));
+    }
     private final LocalDate today=LocalDate.of(2026,12,18);
     @Test public void relative(){
         assertEquals(today.plusDays(2),Parser.due("На послезавтра",today));

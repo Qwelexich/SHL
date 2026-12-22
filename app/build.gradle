@@ -6,10 +6,11 @@ android {
         applicationId 'ru.doska'
         minSdk 28
         targetSdk 35
-        versionCode 3
-        versionName '1.2'
+        versionCode 6
+        versionName '0.4'
         ndk { abiFilters 'arm64-v8a', 'x86_64' }
     }
+    androidResources { noCompress += 'dsk' }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
@@ -17,6 +18,24 @@ android {
 }
 dependencies {
     implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.22.0'
-    implementation files('libs/tess.aar')
     testImplementation 'junit:junit:4.13.2'
 }
+
+// Keep source-only checkouts from producing APKs with a silently missing subject network.
+def modelsDir = layout.projectDirectory.dir("src/main/assets")
+def verifyAssets = tasks.register("verifyModelFiles") {
+    doLast {
+        def subject = modelsDir.file("subject.dsk").asFile
+        if (!subject.isFile() || subject.length() != 781568324L) {
+            throw new GradleException("Сначала выполните python3 prepare-assets.py /путь/к/Doska-0.4.apk из корня проекта")
+        }
+        ["ink", "refs", "glyphs"].each { name ->
+            ["onnx", "txt"].each { suffix ->
+                if (!modelsDir.file(name + "." + suffix).asFile.length()) {
+                    throw new GradleException("Не найден файл модели " + name + "." + suffix)
+                }
+            }
+        }
+    }
+}
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("Assets") }.configureEach { dependsOn verifyAssets }

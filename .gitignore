@@ -6,3 +6,6 @@ build/
 *.keystore
 local.properties
 *.gguf
+
+*.dsk
+*.f32

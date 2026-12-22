@@ -8,6 +8,11 @@ public final class Parser {
     static final String[] SUBJECTS={"Математика","Алгебра","Геометрия","Русский язык","Литература","Английский язык","Физика","Химия","Биология","История","География","Обществознание","Информатика","Окружающий мир","Музыка","ИЗО","Технология","Физкультура","Немецкий язык","Другое"};
     private static final String[] signals={"арифмет|таблиц. умнож|вычисли|пример","уравнен|многочлен|неравенств|логарифм|функци","теорем|треуголь|угол|биссектр|окружност","падеж|суффикс|орфогр|причасти|глагол|диктант|морфем","стихотвор|наизусть|роман|пушкин|лермонтов|рассказ","workbook|unit |exercise|english|past simple|student.s book","скорост|ускорени|ньютон|напряжени|электрич|оптик","реакци|валентност|оксид|кислот|химич","фотосинтез|клетк|растени|генетик|митоз","революци|царствован|импери|средневек|войн","материк|контурн|климат|океан|столиц","правоотношен|социум|гражданств|конституци","python|алгоритм|программир|двоичн|паскаль","окружающ","нотн|композитор","нарисова|акварел","сшить|изготовить","отжиман|бег на","deutsch|arbeitsbuch"};
     static String norm(String text){return text.toLowerCase(Locale.ROOT).replace('ё','е').trim();}
+    static String duplicateKey(String text){
+        return norm(text).replace('\u00a0',' ').replace('–','-').replace('—','-')
+                .replaceAll("\\s+"," ").replaceAll("\\s*([,;:])\\s*","$1")
+                .replaceAll("([№§])\\s+","$1").replaceFirst("[.]$","").trim();
+    }
     static String explicit(String raw){
         String s=norm(raw);
         for(String subject:SUBJECTS) if(Pattern.compile("(?<!\\p{L})"+norm(subject)+"(?!\\p{L})").matcher(s).find()) return subject;
@@ -38,7 +43,7 @@ public final class Parser {
         out.add(block);
         return out;
     }
-    static final String[] DAYS={"понедельник","вторник","сред[ау]","четверг","пятниц[ау]","суббот[ау]","воскресенье"};
+    static final String[] DAYS={"понедельник(?:у|а)?","вторник(?:у|а)?","сред[ауе]","четверг(?:у|а)?","пятниц[ауе]","суббот[ауе]","воскресень[ею]"};
     static final String[] MONTHS={"января","февраля","марта","апреля","мая","июня","июля","августа","сентября","октября","ноября","декабря"};
     static LocalDate due(String text, LocalDate today){
         String s=norm(text);

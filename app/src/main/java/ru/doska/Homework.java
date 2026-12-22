@@ -4,82 +4,68 @@ import java.util.regex.*;
 
 final class Homework {
     static String digits(String s){return s.replaceAll("[^0-9]","");}
-    static final Pattern PAGE=Pattern.compile("(?i)(?<![a-zа-я0-9])(?:[cс][tirтгiсc]?[pр]|[cс]|[j∫]cip|[eе]р|[eе]p)[., :]*(?=[0-9/]+(?: *g)?(?![a-zA-Z]))");
+    static final Pattern PAGE=Pattern.compile("(?iu)(?<![a-zа-я0-9])(?:[cс][tirтгiсc]?[pр]|[cс]|[j∫]cip|[eе]р|[eе]p)[., :]*(?=[0-9]+(?![0-9a-zа-я]))");
     static final Pattern EX=Pattern.compile("(?i)(?<![a-zа-я])(?:[yу]|упр|ex)[. ]*(?=\\d)");
     static String clean(String s){
         String t=s.trim().replace('−','–');
         if(!t.matches(".*[0-9№§].*"))return t;
         t=t.replaceFirst("(?i)^[pр]\\.? *[tт]\\.? *","Р. т. ")
            .replaceFirst("(?i)^[dд] *[/] *[з3z] *[;:]? *","Д/з: ")
-           .replaceFirst("(?i)^te[rp]pa[gq][a-z0-9]? *[,.:]? *","Тетрадь, ")
+           .replaceFirst("(?i)^te[rp]pa[gq][a-z]? *[,.:]? *","Тетрадь, ")
            .replaceFirst("(?i)^[mпp]uc[., ]*[N№] *(?=\\d)","Рис. № ")
            .replaceAll("(?i)(\\d)[iI](?=[сc]\\.)","$1, ")
            .replaceAll("(?i)(\\d)[.,] *(?=[сc][ritт]?[pр.]|[yу] *[0-9])","$1, ");
         t=t.replaceFirst("^(\\d{1,3}),[pр](\\d{1,3})$", "упр. $1, стр. $2");
         t=EX.matcher(t).replaceAll("упр. ");
         t=PAGE.matcher(t).replaceAll("стр. ");
-        t=t.replaceAll("стр\\. /(\\d)","стр. 1$1")
-           .replaceAll("стр\\. (\\d) *g(?=\\D|$)","стр. $19")
-           .replaceAll("(?i)(стр\\. \\d+)(?=\\()","$1 ")
+        t=t.replaceAll("(?i)(стр\\. \\d+)(?=\\()","$1 ")
            .replaceAll(" +"," ").trim();
         return t;
     }
     static boolean anchor(String s){
-        return s.matches("(?i).*(?:стр\\. *\\d|упр\\. *\\d|Р\\. т\\.|Д/з|домашн|рис\\. №|workbook|homework|§ *\\d|№ *\\d).*");
-    }
-    static int rank(Board.Line l){
-        int score=l.score+(anchor(l.text)?12:0);
-        if(l.text.contains("упр.")&&l.text.contains("стр."))score+=8;
-        if(l.text.matches(".*\\d{4,}.*"))score-=12;
-        if(l.raw.matches(".*[0-9][-–−][0-9].*"))score+=10;
-        if(l.raw.matches(".*[0-9],[0-9].*"))score+=4;
-        if(l.raw.matches(".*[0-9] [a-zA-Z] [a-zA-Z].*"))score-=3;
-        return score;
-    }
-    static void reconcile(Board.Line l, Board.Line ru){
-        String original=l.text;
-        if(l.text.isEmpty()||l.score<48&&ru.score>60||ru.score>82&&!anchor(l.text)&&digits(l.text).isEmpty()&&ru.text.matches(".*[А-Яа-я]{3,}.*")){
-            l.text=ru.text;l.score=ru.score;
-        }else if(ru.text.toLowerCase(Locale.ROOT).contains("чтение") && l.text.contains("(")){
-            l.text=l.text.substring(0,l.text.indexOf('(')).trim()+" (чтение)";
-        }
-        if(l.text.matches(".*[0-9]{6,}.*")){
-            Matcher tail=Pattern.compile("(\\d{2})(\\d{2})(\\d{2})$").matcher(l.text);
-            if(l.text.matches("(?:[01]?:?)?[0-9]{6}")&&tail.find()&&Integer.parseInt(tail.group(1))+1==Integer.parseInt(tail.group(2))&&
-               Integer.parseInt(tail.group(2))+1==Integer.parseInt(tail.group(3))){
-                l.text="упр. "+tail.group(1)+", "+tail.group(2)+", "+tail.group(3);
-            }
-        }
-        if(!original.equals(l.text)){l.alternative=original;l.check=true;}
-        else if(ru.score>=55&&!ru.text.equals(l.text)&&l.alternative.isEmpty())l.alternative=ru.text;
-        if(l.text.matches(".*[0-9].*"))l.check=true;
+        return s.matches("(?iu).*(?:стр\\. *\\d|упр\\. *\\d|Р\\. т\\.|Д/з|домашн|рис\\. №|workbook|homework|§ *\\d|№ *\\d).*");
     }
     static String draft(Board.Line l){
-        String s=l.text;
-        if(!l.check)return s;
-        if(s.contains("§")&&!s.matches(".*§ *[0-9].*"))return "§ …";
-        if(s.matches("[0-9]{4,}")&&!digits(l.alternative).equals(s))return "… "+s.substring(s.length()-3);
-        if(s.matches("[0-9],[0-9]{2,}")&&l.alternative.startsWith(",")&&l.alternative.equals(s.substring(1)))return "…"+l.alternative;
-        if(s.matches(".*[a-zA-Z]\\d+[а-яА-Я].*")&&!s.startsWith("Р. т."))return "…";
-        if(anchor(s)&&s.matches(".*\\([A-Za-z].*"))return s.substring(0,s.indexOf('(')).trim()+" (…)";
-        if(s.matches(".*[a-zA-Z]{4,}.*")&&l.score<73&&!anchor(s)&&!digits(s).isEmpty())return "… "+digits(s);
-        if(s.matches(".*[a-zA-Z]{4,}.*")&&l.score<75&&!anchor(s)&&digits(s).isEmpty())return "…";
-        return s;
+        // Preserve the actual reading, including long numbers and mixed alphabets.
+        // Uncertain lines remain editable and get a review badge in the UI.
+        return l.text;
+    }
+    private static final Pattern ACTION=Pattern.compile("(?iu)\\b(?:прочитать|читать|ответить|повторить|пересказать|выписать|записать|составить|выучить|решить|доделать|перевести|наизусть|подготовить|письменно|устно|чтение|конспект|learn|translate|write|read)\\b");
+    static boolean instruction(String s){
+        return ACTION.matcher(s).find()||s.matches("(?iu).*(?:^|\\s)(?:на завтра|по выбору|ответы на вопросы|к уроку|проверить|дописать)(?:\\s|$).*");
+    }
+    private static final Pattern NUMBERS=Pattern.compile("[0-9][0-9., –-]*");
+    private static final Pattern DATE=Pattern.compile("(?iu)(?:.*\\b(?:на|до|к)\\s+.*|.*\\p{L}{4,}.*|\\d\\d[./]\\d\\d(?:[./]\\d{2,4})?)");
+    private static boolean assignment(Board.Line l){
+        if(!anchor(l.text)&&!ACTION.matcher(l.text).find())return false;
+        if(l.score!=0&&l.score<60)return false;
+        // A marker guessed only by the reference reader on one unrelated shape is weak evidence.
+        if(l.text.equals(l.reference)&&!anchor(clean(l.raw))&&digits(l.text).length()<=1
+                &&!l.text.equals(l.symbols))return false;
+        return true;
+    }
+    private static boolean adjacent(Board.Line l, Board.Line a){
+        int overlap=Math.min(a.r,l.r)-Math.max(a.x,l.x);
+        if(overlap<=0||l.score<62||l.height()<a.height()*.28)return false;
+        if(Math.min(a.b,l.b)-Math.max(a.y,l.y)>.58*Math.min(l.height(),a.height()))return false;
+        int gap=Math.max(l.y-a.b,a.y-l.b);
+        if(l.text.startsWith("(")&&l.text.length()>=5)return gap<a.height()*.9&&l.score>=70;
+        if(!NUMBERS.matcher(l.text).matches())return false;
+        if(l.y<a.y)return gap<a.height()*.82&&digits(l.text).length()>=3&&l.score>=70;
+        if(gap<a.height()*1.25)return l.score>=72||digits(l.text).length()>=2;
+        return gap<a.height()*3.5&&Math.abs(l.x-a.x)<a.width()*.48&&digits(l.text).length()>=2&&l.score>=74;
     }
     static void select(List<Board.Line> rows){
         List<Board.Line> anchors=new ArrayList<>();
-        for(Board.Line l:rows)if(anchor(l.text))anchors.add(l);
+        for(Board.Line l:rows)if(assignment(l))anchors.add(l);
+        java.time.LocalDate today=java.time.LocalDate.now();
         for(Board.Line l:rows){
-            l.selected=anchors.isEmpty()?l.score>=65:anchors.contains(l)||Parser.explicit(l.text)!=null||Parser.due(l.text,java.time.LocalDate.now())!=null;
-            for(Board.Line a:anchors){
-                boolean aligned=Math.min(a.r,l.r)>Math.max(a.x,l.x);
-                int gap=Math.max(l.y-a.b,a.y-l.b);
-                if(aligned&&gap<1.6*Math.max(a.height(),l.height())&&
-                        (l.text.matches(".*[0-9].*")||l.text.startsWith("(")))l.selected=true;
-                if(l.y>=a.b&&Math.abs(l.x-a.x)<a.width()*.5&&l.text.matches("[\\d., –-]+")&&gap<4*a.height())l.selected=true;
-            }
-            if(l.text.isEmpty())l.selected=false;
-            if(l.text.matches(".*[A-Za-z]{2,}[0-9]+[-_][a-zA-Z].*")&&!anchors.isEmpty())l.selected=false;
+            boolean detail=Parser.explicit(l.text)!=null||
+                    l.score>=73&&DATE.matcher(l.text).matches()&&Parser.due(l.text,today)!=null;
+            boolean choose=anchors.contains(l)||detail;
+            if(!choose&&anchors.isEmpty())choose=l.score>=(rows.size()<=4?55:82);
+            if(!choose)for(Board.Line a:anchors)if(adjacent(l,a)){choose=true;break;}
+            l.selected=choose&&!l.text.isEmpty();
         }
     }
 }

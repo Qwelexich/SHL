@@ -17,7 +17,7 @@ final class Journal extends SQLiteOpenHelper {
     static class Task {
         long id;
         String subject="Другое",body="",photo,reason="";
-        boolean done,predict,automaticDate;
+        boolean done,predict,automaticDate,manualDate,manualSubject;
         LocalDate due=LocalDate.now().plusDays(1);
     }
     List<Task> list(){
@@ -31,6 +31,15 @@ final class Journal extends SQLiteOpenHelper {
             }
         }
         return items;
+    }
+    boolean duplicate(Task t){
+        if(t.id!=0||t.body.isEmpty()||t.body.equals("Задание на фото"))return false;
+        String key=Parser.duplicateKey(t.body);
+        try(Cursor c=getReadableDatabase().rawQuery("SELECT body FROM task WHERE due=? AND subject=?",
+                new String[]{t.due.toString(),t.subject})){
+            while(c.moveToNext())if(key.equals(Parser.duplicateKey(c.getString(0))))return true;
+        }
+        return false;
     }
     void save(Task t){
         ContentValues v=new ContentValues();

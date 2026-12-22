@@ -15,6 +15,7 @@ final class Selection extends View {
     private boolean multi;
     private final int slop;
     private boolean dragging;
+    private java.util.List<LineFinder.Box> lines=java.util.Collections.emptyList();
     Consumer<String> changed;
     Selection(Context c,Bitmap b,boolean edit){
         super(c);source=b;editable=edit;rect=new CropBox(b.getWidth(),b.getHeight());
@@ -38,6 +39,7 @@ final class Selection extends View {
         invalidate();
     }
     void reset(){rect.reset();zoom=1;dx=dy=0;update();}
+    void setLines(java.util.List<LineFinder.Box> value){lines=value;}
     boolean full(){return rect.full();}
     void magnify(float amount){
         boolean focus=editable&&zoom==1;
@@ -84,7 +86,7 @@ final class Selection extends View {
         int action=e.getActionMasked();
         float x=e.getX(),y=e.getY();
         if(action==MotionEvent.ACTION_DOWN){
-            multi=dragging=false;lastX=x;lastY=y;
+            multi=dragging=false;span=0;lastX=x;lastY=y;
             if(editable)rect.begin((x-frame.left)/scale,(y-frame.top)/scale,20*d/scale);
             return true;
         }
@@ -106,10 +108,16 @@ final class Selection extends View {
             if(editable&&dragging&&action==MotionEvent.ACTION_UP)
                 rect.drag((x-frame.left)/scale,(y-frame.top)/scale,Math.max(6,22*d/scale));
             rect.finish(action==MotionEvent.ACTION_CANCEL,Math.max(6,16*d/scale));
+            if(editable&&!dragging&&action==MotionEvent.ACTION_UP&&
+                    rect.selectLine((x-frame.left)/scale,(y-frame.top)/scale,12*d/scale,lines)){
+                performClick();
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            }
             dragging=false;update();
         }
         return true;
     }
+    @Override public boolean performClick(){super.performClick();return true;}
     Bitmap crop(){
         int x=Math.max(0,(int)rect.l),y=Math.max(0,(int)rect.t);
         int right=Math.min(source.getWidth(),(int)Math.ceil(rect.r)),bottom=Math.min(source.getHeight(),(int)Math.ceil(rect.b));

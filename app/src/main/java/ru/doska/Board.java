@@ -1,5 +1,4 @@
 package ru.doska;
-
 import ai.onnxruntime.*;
 import java.util.*;
 import java.io.*;
@@ -7,176 +6,169 @@ import java.nio.FloatBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.function.IntConsumer;
 
-/** Pure Java pipeline shared between desktop regression checks and Android. */
+/** Classical line detection followed by our own supervised CTC recognizer. */
 final class Board {
     static final class Line {
         int x,y,r,b,score;
-        String raw="",text="",alternative="";
+        String raw="",text="",alternative="",reference="",symbols="";
         boolean selected,check;
         int height(){return b-y;}
         int width(){return r-x;}
         public String toString(){return x+","+y+" "+score+(selected?" + ":" - ")+raw+" -> "+text+" | "+alternative;}
     }
     interface Assets { InputStream open(String path)throws IOException; }
-    final int[] pixels;
-    final int w,h;
+    final LineFinder finder;
     final Assets assets;
-    final List<String> vocab=new ArrayList<>();
     final OrtEnvironment env=OrtEnvironment.getEnvironment();
-    Board(int[] p,int w,int h,Assets a){pixels=p;this.w=w;this.h=h;assets=a;}
-    OrtSession model(String name,OrtSession.SessionOptions options)throws IOException,OrtException{
-        try(InputStream in=assets.open(name)){
-            byte[] data=new byte[in.available()];
-            new DataInputStream(in).readFully(data);
-            return env.createSession(data,options);
+    String alphabet,numberAlphabet,glyphAlphabet;
+    Board(int[] p,int w,int h,Assets a){finder=new LineFinder(p,w,h);assets=a;}
+
+    private OrtSession model(String name,OrtSession.SessionOptions options)throws IOException,OrtException {
+        try(InputStream in=assets.open(name+".onnx");ByteArrayOutputStream out=new ByteArrayOutputStream()){
+            byte[] buf=new byte[32768];int length;
+            while((length=in.read(buf))!=-1)out.write(buf,0,length);
+            return env.createSession(out.toByteArray(),options);
         }
     }
-    static int limit(int a,int hi){return Math.max(0,Math.min(hi,a));}
-    static int channel(int a,int shift){return a>>shift&255;}
-    // Bilinear sampling in BGR order. No full-size resized bitmap required.
-    float[] input(int x,int y,int r,int b,int cols,int rows,int stride,boolean detect,boolean inverse,double contrast){
-        int size=rows*stride;
-        float[] dst=new float[size*3];
-        double[] mean={.485,.456,.406},std={.229,.224,.225};
-        for(int j=0;j<rows;j++){
-            double sy=Math.max(0,(j+.5)*(b-y)/rows-.5+y);
-            int top=(int)sy, bottom=Math.min(h-1,top+1);
-            double dy=sy-top;
-            for(int i=0;i<cols;i++){
-                double sx=Math.max(0,(i+.5)*(r-x)/cols-.5+x);
-                int left=(int)sx,right=Math.min(w-1,left+1);
-                double dx=sx-left;
-                int a=pixels[top*w+left],c=pixels[top*w+right],d=pixels[bottom*w+left],e=pixels[bottom*w+right];
-                for(int k=0;k<3;k++){
-                    int shift=k*8;
-                    double v=Math.round((channel(a,shift)*(1-dx)+channel(c,shift)*dx)*(1-dy)
-                            +(channel(d,shift)*(1-dx)+channel(e,shift)*dx)*dy);
-                    if(inverse)v=255-v;
-                    if(contrast!=1)v=Math.max(0,255-(255-v)*contrast);
-                    dst[k*size+j*stride+i]=(float)(detect?(v/255-mean[k])/std[k]:v/127.5-1);
+
+    private float[] scaled(LineFinder.Box box,int cols,int stride,int target,float gain) {
+        float[] dst=new float[32*stride];
+        int vertical=(32-target)/2;
+        float sx=box.width()/(float)cols,sy=box.height()/(float)target;
+        // A small peak term preserves thin marker strokes when downsampling a full photo.
+        int tapsX=Math.max(1,Math.min(5,(int)Math.ceil(sx)));
+        int tapsY=Math.max(1,Math.min(5,(int)Math.ceil(sy)));
+        for(int y=0;y<target;y++){
+            for(int x=0;x<cols;x++){
+                int sum=0,peak=0;
+                for(int j=0;j<tapsY;j++){
+                    int iy=Math.min(box.b-1,box.y+(int)((y+(j+.5)/tapsY)*sy));
+                    for(int i=0;i<tapsX;i++){
+                        int ix=Math.min(box.r-1,box.x+(int)((x+(i+.5)/tapsX)*sx));
+                        int v=finder.ink[iy*finder.w+ix]&255;
+                        sum+=v;peak=Math.max(peak,v);
+                    }
                 }
+                float brightness=sum/(float)(tapsX*tapsY);
+                dst[(y+vertical)*stride+8+x]=Math.min(1f,(.73f*brightness+.27f*peak)*gain/255f);
             }
         }
         return dst;
     }
-    FloatBuffer run(OrtSession session,float[] data,int width,int height)throws OrtException{
-        try(OnnxTensor t=OnnxTensor.createTensor(env,FloatBuffer.wrap(data),new long[]{1,3,height,width});
-            OrtSession.Result out=session.run(Collections.singletonMap(session.getInputNames().iterator().next(),t))){
-            return ((OnnxTensor)out.get(0)).getFloatBuffer();
-        }
-    }
-    List<Line> detect(OrtSession s)throws OrtException{
-        double f=Math.min(2.,960./Math.max(w,h));
-        int dw=32*Math.max(1,(int)Math.round(w*f/32)),dh=32*Math.max(1,(int)Math.round(h*f/32));
-        FloatBuffer pred=run(s,input(0,0,w,h,dw,dh,dw,true,false,1),dw,dh);
-        boolean[] mask=new boolean[dw*dh];
-        int[] queue=new int[mask.length];
-        for(int i=0;i<mask.length;i++)mask[i]=pred.get(i)>.3;
-        List<Line> lines=new ArrayList<>();
-        for(int start=0;start<mask.length;start++){
-            if(!mask[start])continue;
-            int n=1,x=dw,y=dh,r=0,b=0;
-            queue[0]=start;mask[start]=false;
-            for(int j=0;j<n;j++){
-                int pos=queue[j],cx=pos%dw,cy=pos/dw;
-                x=Math.min(x,cx);y=Math.min(y,cy);r=Math.max(r,cx+1);b=Math.max(b,cy+1);
-                for(int ny=Math.max(0,cy-1);ny<=Math.min(dh-1,cy+1);ny++)
-                    for(int nx=Math.max(0,cx-1);nx<=Math.min(dw-1,cx+1);nx++){
-                        int q=ny*dw+nx;if(mask[q]){mask[q]=false;queue[n++]=q;}
-                    }
-            }
-            if(n<20||r-x<.45*(b-y)||b-y<3)continue;
-            int pad=(int)Math.round((b-y)*.68);
-            Line l=new Line();
-            l.x=limit(Math.round((x-pad)*w/(float)dw),w);
-            l.y=limit(Math.round((y-pad)*h/(float)dh),h);
-            l.r=limit(Math.round((r+pad)*w/(float)dw),w);
-            l.b=limit(Math.round((b+pad)*h/(float)dh),h);
-            if(l.width()>=10&&l.height()>=7)lines.add(l);
-        }
-        lines.sort(Comparator.comparingInt(l->l.y+l.b));
-        if(lines.size()>36)lines=new ArrayList<>(lines.subList(0,36));
-        return lines;
-    }
-    Line recognize(OrtSession s,Line box,double stretch,double contrast,double trim)throws OrtException{
-        int k=Math.min(box.width()/5,(int)Math.round(trim*box.height()));
-        int width=Math.max(16,Math.min(1024,(int)Math.round(48*stretch*(box.width()-2*k)/(box.height()-2*k))));
-        int stride=Math.max(320,width);
-        int dark=0,total=0;
-        for(int y=box.y;y<box.b;y+=3)for(int x=box.x;x<box.r;x+=3){
-            if(channel(pixels[y*w+x],8)<135)dark++;
-            total++;
-        }
-        boolean inv=dark*2>total;
-        float[] a=input(box.x+k,box.y+k,box.r-k,box.b-k,width,48,stride,false,inv,inv?1:contrast);
-        FloatBuffer prob=run(s,a,stride,48);
-        int count=0,last=0;
-        double confidence=0;
+    private Line decode(FloatBuffer logits,String alphabet)throws IOException {
+        int size=alphabet.length();
+        if(size<12||logits.remaining()%size!=0)throw new IOException("OCR alphabet mismatch");
+        float[] row=new float[size];
+        int previous=0;
         StringBuilder text=new StringBuilder();
-        int n=vocab.size();
-        if(prob.remaining()%n!=0)throw new IllegalStateException("Dictionary mismatch");
-        float[] row=new float[n];
-        while(prob.hasRemaining()){
-            prob.get(row);
-            int best=0;
-            for(int i=1;i<n;i++)if(row[i]>row[best])best=i;
-            if(best!=0&&last!=best){
-                text.append(vocab.get(best));confidence+=row[best];count++;
+        double total=0;int chars=0;
+        while(logits.hasRemaining()){
+            logits.get(row);int k=0;
+            for(int i=1;i<size;i++)if(row[i]>row[k])k=i;
+            if(k!=0&&k!=previous){
+                double sum=0;
+                for(float a:row)sum+=Math.exp(a-row[k]);
+                total+=1/sum;chars++;
+                text.append(alphabet.charAt(k));
             }
-            last=best;
+            previous=k;
         }
-        Line result=new Line();
-        result.raw=text.toString().trim();result.score=(int)Math.round(100*confidence/Math.max(1,count));
-        result.text=Homework.clean(result.raw);
-        return result;
+        Line out=new Line();
+        out.raw=text.toString().trim();
+        out.text=Homework.clean(out.raw);
+        out.score=(int)Math.round(100*total/Math.max(1,chars));
+        return out;
+    }
+    private Line recognize(OrtSession session,String alphabet,LineFinder.Box box,int height,float stretch,float gain)throws IOException,OrtException {
+        int width=Math.max(6,Math.min(736,Math.round(height*stretch*box.width()/box.height())));
+        int stride=Math.max(56,((width+23)/8)*8);
+        float[] pixels=scaled(box,width,stride,height,gain);
+        try(OnnxTensor input=OnnxTensor.createTensor(env,FloatBuffer.wrap(pixels),new long[]{1,1,32,stride});
+            OrtSession.Result result=session.run(Collections.singletonMap("ink",input))){
+            return decode(((OnnxTensor)result.get(0)).getFloatBuffer(),alphabet);
+        }
+    }
+    private static int rank(Line l,List<Line> votes) {
+        if(l.text.isEmpty())return -1000;
+        int score=l.score;
+        String numbers=Homework.digits(l.text);
+        for(Line v:votes){
+            if(l==v)continue;
+            if(l.text.equals(v.text))score+=8;
+            else if(!numbers.isEmpty()&&numbers.equals(Homework.digits(v.text)))score+=6;
+        }
+        if(Homework.anchor(l.text))score+=6;
+        if(l.text.matches(".*[0-9]{5,}.*"))score-=10;
+        if(l.text.matches(".*(.)\\1{3,}.*"))score-=10;
+        return score;
+    }
+    private Line choose(LineFinder.Box box,List<Line> votes){
+        Line best=null,alternative=null;
+        int max=-10000,second=-10000;
+        for(Line v:votes){
+            int score=rank(v,votes);
+            if(score>max){best=v;max=score;}
+        }
+        for(Line v:votes){
+            if(v.text.equals(best.text)||v.text.isEmpty())continue;
+            int score=rank(v,votes);
+            if(score>second){alternative=v;second=score;}
+        }
+        int pad=Math.max(2,Math.round(.1f*box.height()));
+        best.x=Math.max(0,box.x-pad);best.y=Math.max(0,box.y-pad);
+        best.r=Math.min(finder.w,box.r+pad);best.b=Math.min(finder.h,box.b+pad);
+        if(alternative!=null)best.alternative=alternative.text;
+        best.check=best.score<85||!best.alternative.isEmpty()||!Homework.digits(best.text).isEmpty();
+        return best;
     }
     List<Line> read(IntConsumer progress)throws IOException,OrtException{
-        try(BufferedReader br=new BufferedReader(new InputStreamReader(assets.open("small.txt"),StandardCharsets.UTF_8))){
-            vocab.add("");String t;while((t=br.readLine())!=null)vocab.add(t);
+        try(BufferedReader br=new BufferedReader(new InputStreamReader(assets.open("ink.txt"),StandardCharsets.UTF_8))){
+            alphabet=br.readLine();
         }
+        try(BufferedReader br=new BufferedReader(new InputStreamReader(assets.open("refs.txt"),StandardCharsets.UTF_8))){
+            numberAlphabet=br.readLine();
+        }catch(FileNotFoundException missing){numberAlphabet=null;}
+        try(BufferedReader br=new BufferedReader(new InputStreamReader(assets.open("glyphs.txt"),StandardCharsets.UTF_8))){
+            glyphAlphabet=br.readLine();
+        }catch(FileNotFoundException missing){glyphAlphabet=null;}
+        List<Line> lines=new ArrayList<>();
+        List<LineFinder.Box> regions=finder.lines();
+        if(regions.isEmpty())return lines;
         try(OrtSession.SessionOptions options=new OrtSession.SessionOptions()){
-            options.setIntraOpNumThreads(2);options.setInterOpNumThreads(1);
+            options.setIntraOpNumThreads(1);options.setInterOpNumThreads(1);
             options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT);
-            List<Line> lines;
-            try(OrtSession det=model("PP-OCRv5.onnx",options)){lines=detect(det);}
-            if(lines.isEmpty()&&w>2*h){Line l=new Line();l.r=w;l.b=h;lines.add(l);}
-            if(lines.isEmpty())return lines;
-            try(OrtSession rec=model("small.onnx",options)){
+            try(OrtSession net=model("ink",options);
+                OrtSession refs=numberAlphabet==null?null:model("refs",options);
+                OrtSession glyphs=glyphAlphabet==null?null:model("glyphs",options)){
+                GlyphReader reader=glyphs==null?null:new GlyphReader(finder,env,glyphs,glyphAlphabet);
                 int i=0;
-                for(Line l:lines){
+                for(LineFinder.Box region:regions){
                     progress.accept(++i);
-                    Line a=recognize(rec,l,1.35,1,.115);
-                    Line best=a,alt=null;
-                    if(a.score<87||a.raw.matches(".*[0-9].*")){
-                        Line other=recognize(rec,l,1,1,0);
-                        if(Homework.rank(other)>Homework.rank(best)){alt=best;best=other;}else alt=other;
-                        if(best.score<82||best.raw.contains("/")||best.raw.matches(".*\\d{5,}.*")){
-                            Line high=recognize(rec,l,1.2,4,.115);
-                            if(Homework.rank(high)>Homework.rank(best)){alt=best;best=high;}
-                            else if(Homework.rank(high)>Homework.rank(alt))alt=high;
+                    LineFinder.Box box=finder.writing(region);
+                    ArrayList<Line> votes=new ArrayList<>();
+                    votes.add(recognize(net,alphabet,box,24,1.05f,1.25f));
+                    votes.add(recognize(net,alphabet,box,25,1.34f,1.8f));
+                    if(!votes.get(0).text.equals(votes.get(1).text)||votes.get(0).score<82)
+                        votes.add(recognize(net,alphabet,box,21,1.03f,1.05f));
+                    Line picked=choose(region,votes);
+                    if(refs!=null){
+                        ArrayList<Line> digits=new ArrayList<>();
+                        digits.add(recognize(refs,numberAlphabet,box,24,1.05f,1.25f));
+                        digits.add(recognize(refs,numberAlphabet,box,25,1.33f,1.8f));
+                        if(!digits.get(0).raw.equals(digits.get(1).raw))
+                            digits.add(recognize(refs,numberAlphabet,box,22,1.10f,1.0f));
+                        References.combine(picked,digits);
+                        if(reader!=null){
+                            boolean page=picked.text.contains("стр.");
+                            for(Line v:digits)if(v.raw.contains("p"))page=true;
+                            if(page)NumberGroups.combine(picked,digits,reader.read(box));
                         }
                     }
-                    if(best.raw.matches(".*[0-9]{5,}.*")){
-                        Line high=recognize(rec,l,1.4,10,.08);
-                        if(high.raw.matches(".*[0-9]{6,}.*")&&high.score>=best.score){alt=best;best=high;}
-                    }
-                    l.raw=best.raw;l.score=best.score;l.text=best.text;
-                    if(alt!=null&&!alt.text.equals(l.text))l.alternative=alt.text;
-                    l.check=l.score<85||!l.text.equals(l.raw)||(!l.alternative.isEmpty()&&!Homework.digits(l.text).equals(Homework.digits(l.alternative)));
+                    if(!picked.text.isEmpty())lines.add(picked);
                 }
             }
-            vocab.clear();
-            try(BufferedReader br=new BufferedReader(new InputStreamReader(assets.open("rutiny.txt"),StandardCharsets.UTF_8))){
-                vocab.add("");String t;while((t=br.readLine())!=null)vocab.add(t);
-            }
-            try(OrtSession ru=model("rutiny.onnx",options)){
-                for(Line l:lines){
-                    if(l.raw.isEmpty()||l.check||l.raw.matches(".*[0-9].*")||l.score<94)
-                        Homework.reconcile(l,recognize(ru,l,1.35,1,.115));
-                }
-            }
-            Homework.select(lines);
-            return lines;
         }
+        Homework.select(lines);
+        return lines;
     }
 }

@@ -11,6 +11,24 @@ final class CropBox {
     void reset(){l=t=0;r=width;b=height;mode=0;}
     boolean full(){return l==0&&t==0&&r==width&&b==height;}
     static float clamp(float x,float min,float max){return Math.max(min,Math.min(max,x));}
+    boolean selectLine(float x,float y,float tolerance,java.util.List<LineFinder.Box> lines){
+        if(mode!=0||x<0||x>=width||y<0||y>=height)return false;
+        LineFinder.Box best=null;
+        float score=Float.POSITIVE_INFINITY;
+        for(LineFinder.Box q:lines){
+            if(q.width()<6||q.height()<5)continue;
+            float dx=Math.max(0,Math.max(q.x-x,x-q.r));
+            float dy=Math.max(0,Math.max(q.y-y,y-q.b));
+            if(dx>tolerance||dy>Math.min(tolerance,.50f*q.height()))continue;
+            float distance=dx+dy*1.6f+Math.abs(y-q.middle())*.25f;
+            if(distance<score){score=distance;best=q;}
+        }
+        if(best==null)return false;
+        int pad=Math.max(3,Math.round(best.height()*.14f));
+        l=Math.max(0,best.x-pad);r=Math.min(width,best.r+pad);
+        t=Math.max(0,best.y-pad);b=Math.min(height,best.b+pad);
+        return true;
+    }
     void begin(float x,float y,float hit){
         oldL=l;oldT=t;oldR=r;oldB=b;downX=clamp(x,0,width);downY=clamp(y,0,height);
         mode=0;

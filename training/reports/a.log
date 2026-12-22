@@ -1,0 +1,15 @@
+params=10242688 train=326431 width=128 vocabulary=80000 seed=7123957 ready=0.42681
+epoch=1 train_nll=1.02055 time=14.16995
+part=1 n=14816 acc=0.73947 macro_f1=0.70051 nll=0.86003
+title n=537 acc=0.86220 macro_f1=0.82158 nll=0.45548
+topic n=1651 acc=0.76620 macro_f1=0.71987 nll=0.78971
+question n=4501 acc=0.78605 macro_f1=0.75346 nll=0.69634
+excerpt n=8127 acc=0.70014 macro_f1=0.65507 nll=0.99170
+epoch=2 train_nll=0.69798 time=27.84325
+part=1 n=14816 acc=0.74177 macro_f1=0.70359 nll=0.84573
+title n=537 acc=0.86406 macro_f1=0.82597 nll=0.43536
+topic n=1651 acc=0.76620 macro_f1=0.72064 nll=0.77830
+question n=4501 acc=0.78716 macro_f1=0.75397 nll=0.68148
+excerpt n=8127 acc=0.70358 macro_f1=0.65894 nll=0.97751
+changed=10242688 total=10242688 min_row_updates=40 max=652862 samples=652862
+total_s=28.34427
