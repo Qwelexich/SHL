@@ -33,4 +33,5 @@ if [[ $stage == all || $stage == export ]];then
     compute verify.py "$dest/ink.onnx" test
     compute export.py runs/doska-refs-best.pt "$dest" --reference --test
     compute glyph_export.py runs/doska-glyph-best.pt "$dest" --test
+    compute letter_model.py "$dest/letters.txt"
 fi

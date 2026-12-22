@@ -53,4 +53,16 @@ public class HomeworkTest {
         assertTrue(a.selected);assertFalse(b.selected);assertTrue(c.selected);
         assertEquals("Р. т. 8",Homework.draft(b));
     }
+    @Test public void weakPageFragmentRequiresEvidence(){
+        Board.Line main=at(10,20,400,80,"упр. 5, стр. 123",90);
+        Board.Line faint=at(500,340,50,22,"стр. 27.",63);
+        Homework.select(Arrays.asList(main,faint));
+        assertTrue(main.selected);assertFalse(faint.selected);
+        assertEquals("стр. 27.",faint.text);
+        Homework.select(Collections.singletonList(faint));
+        assertTrue(faint.selected);
+        faint.reference="стр. 27";
+        Homework.select(Arrays.asList(main,faint));
+        assertTrue(faint.selected);
+    }
 }

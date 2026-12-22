@@ -2,10 +2,21 @@ package ru.doska;
 import android.content.*;
 import android.graphics.*;
 import android.net.Uri;
+import java.time.LocalDateTime;
+import android.media.ExifInterface;
 import java.io.*;
 import java.util.*;
 
 final class Photo {
+    static LocalDateTime captureTime(Context c,Uri uri,LocalDateTime fallback){
+        try(InputStream in=c.getContentResolver().openInputStream(uri)){
+            if(in!=null){
+                ExifInterface exif=new ExifInterface(in);
+                return Timetable.captured(exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL),fallback);
+            }
+        }catch(IOException|RuntimeException ignored){}
+        return fallback;
+    }
     static Bitmap read(Context c, Uri uri)throws IOException{
         ImageDecoder.Source source=ImageDecoder.createSource(c.getContentResolver(),uri);
         return ImageDecoder.decodeBitmap(source,(decoder,info,s)->{
@@ -44,7 +55,7 @@ final class Photo {
         String text="";
         boolean needsReview;
         List<Board.Line> rows=Collections.emptyList();
-        boolean english;
+        LocalDateTime stamp;
     }
     static Result board(Context c,Bitmap b,java.util.function.IntConsumer progress){
         Result r=new Result();
@@ -53,17 +64,15 @@ final class Photo {
             int[] p=new int[w*h];b.getPixels(p,0,w,0,0,w,h);
             List<Board.Line> rows=new Board(p,w,h,c.getAssets()::open).read(progress);
             StringJoiner joined=new StringJoiner("\n");
-            int englishWords=0;
+
             for(Board.Line l:rows){
                 if(l.selected){
                     joined.add(Homework.draft(l));
                     r.needsReview|=l.check;
                 }
-                if(l.score>86)for(String word:l.raw.toLowerCase(Locale.ROOT).split("[^a-z]+"))
-                    if(word.matches("the|what|whose|is|it|this|my|you|we|does|do|she|has|he|have|yes|no|question|answer|to|in|a|an|are|can|they|book|english|workbook"))englishWords++;
             }
             if(!rows.isEmpty()){
-                r.rows=rows;r.english=englishWords>=3;r.text=joined.toString();
+                r.rows=rows;r.text=joined.toString();
             }
         }catch(Exception|LinkageError ex){android.util.Log.w("Doska","Board OCR failed",ex);}
         return r;

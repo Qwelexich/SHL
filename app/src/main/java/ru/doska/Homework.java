@@ -58,6 +58,17 @@ final class Homework {
     static void select(List<Board.Line> rows){
         List<Board.Line> anchors=new ArrayList<>();
         for(Board.Line l:rows)if(assignment(l))anchors.add(l);
+        // Faint fragments in the margin can look like a page abbreviation.
+        // Keep them available for review without letting them pull in neighbouring numbers.
+        boolean strong=false;
+        for(Board.Line a:anchors)if(a.score>=80)strong=true;
+        if(strong)anchors.removeIf(a->{
+            if(a.score<=0||a.score>=76||instruction(a.text)||Parser.explicit(a.text)!=null)return false;
+            if(a.text.matches(".*[0-9]{3,}[-–][0-9]{3,}[а-яa-z].*"))return true;
+            return a.score<70&&a.text.matches("(?iu)стр[.] *[0-9]+[.]?")
+                    &&!digits(a.text).equals(digits(a.reference))
+                    &&!digits(a.text).equals(digits(a.symbols));
+        });
         java.time.LocalDate today=java.time.LocalDate.now();
         for(Board.Line l:rows){
             boolean detail=Parser.explicit(l.text)!=null||

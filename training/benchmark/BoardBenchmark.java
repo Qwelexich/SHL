@@ -19,7 +19,7 @@ public final class BoardBenchmark {
         return text.replaceAll("[^0-9]+"," ").trim();
     }
 
-    private static int distance(String a, String b) {
+    static int distance(String a, String b) {
         int[] row = new int[b.length()+1];
         for (int j=0; j<row.length; j++) row[j]=j;
         for (int i=1; i<=a.length(); i++) {

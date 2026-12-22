@@ -1,5 +1,0 @@
-test n=14158 top1=10783/14158 0.7616 chosen=9661/14158 accepted_or_control=8725 rule_top1=1267 rule_proposed=2001 rule_right=1267
-excerpt n=7663 top1=5525/7663 0.7210 chosen=4865/7663 accepted_or_control=4291 rule_top1=525 rule_proposed=939 rule_right=525
-question n=4316 top1=3488/4316 0.8082 chosen=3158/4316 accepted_or_control=2915 rule_top1=514 rule_proposed=761 rule_right=514
-title n=546 top1=497/546 0.9103 chosen=477/546 accepted_or_control=459 rule_top1=76 rule_proposed=103 rule_right=76
-topic n=1633 top1=1273/1633 0.7795 chosen=1161/1633 accepted_or_control=1060 rule_top1=152 rule_proposed=198 rule_right=152

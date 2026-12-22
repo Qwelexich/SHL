@@ -27,7 +27,7 @@ public class MainActivity extends Activity {
         config.setLocale(RU);
         super.attachBaseContext(base.createConfigurationContext(config));
     }
-    static final ExecutorService inference=Executors.newSingleThreadExecutor();
+
     static final ExecutorService worker=Executors.newSingleThreadExecutor();
     Journal db;
     SharedPreferences prefs;
@@ -102,7 +102,8 @@ public class MainActivity extends Activity {
                 Task t=new Task();t.subject=item.getString("subject");t.body=item.getString("body");
                 t.due=LocalDate.parse(item.getString("due"));t.photo=item.getString("photo");
                 t.manualDate=item.getBoolean("manualDate");t.manualSubject=item.getBoolean("manualSubject");
-                t.predict=item.getBoolean("predict");t.automaticDate=item.getBoolean("auto");t.id=item.getLong("id");t.done=item.getBoolean("done");t.reason=item.getString("reason");drafts.add(t);
+                if(item.containsKey("stamp"))t.stamp=LocalDateTime.parse(item.getString("stamp"));
+                t.automaticDate=item.getBoolean("auto");t.id=item.getLong("id");t.done=item.getBoolean("done");t.reason=item.getString("reason");drafts.add(t);
             }
         }
         if(!drafts.isEmpty())editor(drafts.remove());else render();
@@ -116,7 +117,8 @@ public class MainActivity extends Activity {
             Bundle b=new Bundle();b.putString("subject",t.subject);b.putString("body",t.body);
             b.putString("due",t.due.toString());b.putString("photo",t.photo);b.putString("reason",t.reason);
             b.putBoolean("manualDate",t.manualDate);b.putBoolean("manualSubject",t.manualSubject);
-            b.putBoolean("predict",t.predict);b.putBoolean("auto",t.automaticDate);b.putLong("id",t.id);b.putBoolean("done",t.done);pending.add(b);
+            if(t.stamp!=null)b.putString("stamp",t.stamp.toString());
+            b.putBoolean("auto",t.automaticDate);b.putLong("id",t.id);b.putBoolean("done",t.done);pending.add(b);
         }
         out.putParcelableArrayList("pending",pending);
     }
@@ -128,7 +130,7 @@ public class MainActivity extends Activity {
         editing=null;tasks=db.list();page();
         if(tab==0)diary();else if(tab==1)search();else if(tab==2)schedule();else settings();
         LinearLayout nav=add(root,layout(true),0);nav.setBackgroundColor(WHITE);pad(nav,6,6);
-        String[] names={"Дневник","Поиск","Уроки","Модель"};
+        String[] names={"Дневник","Поиск","Уроки","О скане"};
         for(int i=0;i<4;i++){
             int index=i,ink=tab==i?GREEN:MUTE;
             LinearLayout n=put(nav,layout(false),0,58,0,1);n.setGravity(Gravity.CENTER);
@@ -208,7 +210,7 @@ public class MainActivity extends Activity {
             LinearLayout item=put(bar,layout(true),54,54,0,0);item.setGravity(Gravity.CENTER);
             item.setBackground(bg(type==8?LIME:WHITE,18));item.setContentDescription(type==8?"Выбрать фото":"Ввести вручную");
             put(item,new Sketch(this,type,GREEN),25,25,0,0);
-            click(item,()->{if(type==8)file(1,"image/*");else{Task t=new Task();t.due=day;editor(t);}});
+            click(item,()->{if(type==8)file(1,"image/*");else manualTask();});
         }
     }
     void taskCard(LinearLayout parent,Task t){
@@ -269,24 +271,99 @@ public class MainActivity extends Activity {
         }
         if(prev==null)label(list,"Заданий не найдено",16,MUTE,24);
     }
-    int mask(String subject){return prefs.getInt("week."+subject,0);}
+    int scheduleDay=LocalDate.now().getDayOfWeek().getValue();
+    Timetable timetable(){return new Timetable(prefs.getStringSet("lessons",Collections.emptySet()));}
+    int mask(String subject){return prefs.getInt("week."+subject,0)|timetable().days(subject);}
+    void changeLesson(Timetable.Lesson old,Timetable.Lesson next){
+        Set<String> rows=new HashSet<>(prefs.getStringSet("lessons",Collections.emptySet()));
+        if(old!=null)rows.remove(old.encode());
+        if(next!=null)rows.add(next.encode());
+        prefs.edit().putStringSet("lessons",rows).apply();
+        render();
+    }
+    void lessonDialog(Timetable.Lesson old,int start){
+        LinearLayout form=layout(false);pad(form,22,10);
+        String[] names=Arrays.copyOf(Parser.SUBJECTS,Parser.SUBJECTS.length-1);
+        String[] selected={old==null?null:old.subject};
+        TextView subject=add(form,button(old==null?"Выбрать предмет  ⌄":old.subject,SOFT,GREEN,()->{}),6);
+        click(subject,()->new AlertDialog.Builder(this).setTitle("Предмет").setItems(names,(d,i)->{
+            selected[0]=names[i];subject.setText(selected[0]);
+        }).show());
+        int[] bounds={start,old==null?Math.min(1439,start+45):old.end};
+        LinearLayout captions=add(form,layout(true),18),times=add(form,layout(true),6);
+        TextView[] fields=new TextView[2];
+        for(int i=0;i<2;i++){
+            int index=i;
+            String title=i==0?"Начало":"Конец";
+            put(captions,text(title,14,MUTE,false),0,-2,0,1);
+            if(i==1)put(times,new View(this),8,1,0,0);
+            fields[i]=put(times,button(Timetable.time(bounds[i]),SOFT,GREEN,()->{
+                int prev=bounds[index];
+                TimePickerDialog picker=new TimePickerDialog(this,(v,h,m)->{
+                    int val=h*60+m;
+                    if(index==0&&old==null&&bounds[1]==prev+45){
+                        bounds[1]=Math.min(1439,val+45);fields[1].setText(Timetable.time(bounds[1]));
+                    }
+                    bounds[index]=val;fields[index].setText(Timetable.time(val));
+                },prev/60,prev%60,true);
+                picker.setTitle(title);picker.show();
+            }),0,-2,0,1);
+        }
+        TextView error=label(form,"",14,RED,8);error.setVisibility(View.GONE);
+        AlertDialog.Builder builder=new AlertDialog.Builder(this).setTitle(SHORT[scheduleDay-1]+"  ·  "+(old==null?"Новый урок":"Изменить урок"))
+            .setView(form).setPositiveButton("Сохранить",null).setNegativeButton("Отмена",null);
+        if(old!=null)builder.setNeutralButton("Удалить",(d,w)->confirm("Удалить урок?",old.subject+" · "+old.range(),"Удалить",()->changeLesson(old,null)));
+        AlertDialog dlg=builder.show();
+        dlg.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
+            error.setVisibility(View.VISIBLE);
+            if(selected[0]==null){error.setText("Выберите предмет");return;}
+            if(bounds[0]>=bounds[1]){error.setText("Конец урока должен быть позже начала");return;}
+            Timetable.Lesson lesson=new Timetable.Lesson(scheduleDay,bounds[0],bounds[1],selected[0]);
+            Timetable.Lesson conflict=timetable().conflict(lesson,old);
+            if(conflict!=null){error.setText("В это время уже есть урок · "+conflict.subject+" "+conflict.range());return;}
+            dlg.dismiss();changeLesson(old,lesson);
+        });
+    }
     String weekLabel(int m){
         StringJoiner j=new StringJoiner(" · ");for(int i=0;i<7;i++)if((m&(1<<i))!=0)j.add(SHORT[i]);
         return m==0?"Выбрать дни":j.toString();
     }
     void schedule(){
-        label(content,"Расписание",29,INK,2);
-        label(content,"Если на доске нет даты, задание попадёт на ближайший следующий урок. Для предметов без расписания предложим завтра.",15,MUTE,10);
+        label(content,"Время уроков",29,INK,2);
+        label(content,"По дню недели и времени съёмки подберём предмет. Нажмите на урок, чтобы изменить его.",15,MUTE,8);
+        LinearLayout week=add(content,layout(true),16);
+        for(int i=1;i<=7;i++){
+            int index=i;
+            TextView date=put(week,button(SHORT[i-1],i==scheduleDay?GREEN:WHITE,i==scheduleDay?LIME:INK,
+                ()->{scheduleDay=index;render();}),0,48,0,1);
+            pad(date,0,4);
+        }
+        int next=480;
+        Timetable table=timetable();
+        boolean empty=true;
+        for(Timetable.Lesson lesson:table.lessons)if(lesson.day==scheduleDay){
+            empty=false;next=lesson.end+10;
+            LinearLayout row=card(content,9);row.setOrientation(0);row.setGravity(Gravity.CENTER_VERTICAL);
+            put(row,text(lesson.range(),14,GREEN,true),116,-2,0,0);
+            put(row,text(lesson.subject,16,INK,true),0,-2,0,1);
+            put(row,text(" ›",20,MUTE,false),-2,-2,0,0);
+            click(row,()->lessonDialog(lesson,lesson.start));
+        }
+        if(empty)label(content,"На этот день уроков пока нет",15,MUTE,20);
+        int start=next>1394?480:next;
+        add(content,button("+  Добавить урок",GREEN,WHITE,()->lessonDialog(null,start)),14);
+        label(content,"Дополнительные дни",21,INK,24);
+        label(content,"Здесь можно указать дни без времени, в том числе из старого расписания. Они влияют только на срок сдачи. Уроки со временем учитываются автоматически.",14,MUTE,6);
         for(String subject:Parser.SUBJECTS){
             LinearLayout row=card(content,9);row.setOrientation(0);row.setGravity(Gravity.CENTER_VERTICAL);
             int[] colors={0xff75b792,0xffe3af54,0xffb3a5db,0xff6faaca,0xffe38e6a};
             put(row,new View(this),5,27,0,0).setBackground(bg(colors[Math.floorMod(subject.hashCode(),5)],4));
             put(row,new View(this),10,1,0,0);
             put(row,text(subject,16,INK,true),0,-2,0,1);
-            TextView desc=put(row,text(weekLabel(mask(subject)),14,GREEN,false),0,-2,0,1);
+            TextView desc=put(row,text(weekLabel(prefs.getInt("week."+subject,0)),14,GREEN,false),0,-2,0,1);
             desc.setGravity(Gravity.END);
             click(row,()->{
-                boolean[] b=new boolean[7];for(int i=0;i<7;i++)b[i]=(mask(subject)&(1<<i))!=0;
+                boolean[] b=new boolean[7];for(int i=0;i<7;i++)b[i]=(prefs.getInt("week."+subject,0)&(1<<i))!=0;
                 new AlertDialog.Builder(this).setTitle(subject).setMultiChoiceItems(new String[]{"Понедельник","Вторник","Среда","Четверг","Пятница","Суббота","Воскресенье"},b,(d,i,on)->b[i]=on)
                         .setNegativeButton("Отмена",null).setPositiveButton("Готово",(d,w)->{
                             int m=0;for(int i=0;i<7;i++)if(b[i])m|=1<<i;
@@ -296,18 +373,15 @@ public class MainActivity extends Activity {
         }
     }
     void settings(){
-        label(content,"Локальная модель",28,INK,2);
+        label(content,"Сканирование",28,INK,2);
         LinearLayout pane=card(content,18);pane.setBackground(bg(GREEN,22));
-        label(pane,"●  На устройстве",14,LIME,0);
-        label(pane,"Доска • Предмет",25,WHITE,12);
-        label(pane,"1,5 млрд параметров   /   782 МБ",14,WHITE,7);
-        label(pane,"Сеть обучена с нуля на школьных текстах. Она определяет предмет, сохраняя исходную запись.",15,WHITE,14);
-        add(pane,button("Проверить на примере",LIME,GREEN,this::testModel),16);
-        label(content,"Как выбирается предмет",20,INK,22);
-        label(content,"Явное название на доске важнее подсказки модели. Если есть только страницы и номера, выберите предмет вручную. Срок берётся из текста или вашего расписания.",16,MUTE,8);
-        label(content,"Распознавание фото",20,INK,20);
-        label(content,"Три небольшие сети читают строки, номера заданий и отдельные знаки. Все обучены с нуля. Чтобы выделить одну строку, коснитесь её на фото. Сверьте числа перед сохранением.",15,MUTE,8);
-        File old=Brain.legacy(this);
+        label(pane,"●  Офлайн   /   0.5",14,LIME,0);
+        label(pane,"С доски в дневник",23,WHITE,12);
+        label(pane,"Обведите задание или коснитесь строки. Модели читают почерк, сокращения и отдельные знаки. Если варианты цифр расходятся, строка проходит дополнительную проверку. Сверьте слова и номера с фото.",15,WHITE,10);
+        label(content,"Предмет по времени",20,INK,22);
+        label(content,"Сначала проверяем название предмета в задании, затем день и время съёмки. Для галереи используем исходное время из фото. Если подходящего урока нет, можно выбрать предмет вручную.",15,MUTE,8);
+        add(content,button("Настроить уроки",SOFT,GREEN,()->{tab=2;render();}),12);
+        File old=new File(getFilesDir(),"qwen.gguf");
         if(old.isFile()){
             label(content,"Модель из прошлой версии",19,INK,22);
             label(content,"Файл Qwen больше не используется. Его можно удалить, чтобы освободить место.",15,MUTE,7);
@@ -355,55 +429,25 @@ public class MainActivity extends Activity {
         runOnUiThread(()->{busy=false;if(!isDestroyed()){loading.dismiss();r.run();}});
     }
     protected void onDestroy(){if(loading!=null)loading.dismiss();super.onDestroy();}
-    void testModel(){
-        LinearLayout form=layout(false);pad(form,20,12);
-        label(form,"Введите задание без названия предмета.",15,MUTE,4);
-        EditText example=add(form,new EditText(this),12);
-        example.setText("Определить силу тока в цепи по закону Ома");
-        example.setMinLines(2);example.setMaxLines(5);
-        example.setFilters(new InputFilter[]{new InputFilter.LengthFilter(1200)});
-        example.setTextColor(INK);example.setTextSize(17);example.setBackground(bg(PAPER,14));pad(example,12,12);
-        TextView result=label(form,"",16,GREEN,12);result.setVisibility(View.GONE);
-        TextView action=add(form,button("Определить предмет",GREEN,WHITE,()->{}),12);
-        AlertDialog test=new AlertDialog.Builder(this).setTitle("Проверка модели").setView(form)
-                .setPositiveButton("Закрыть",null).create();
-        click(action,()->{
-            String input=example.getText().toString().trim();
-            if(input.isEmpty()){example.setError("Введите текст задания");return;}
-            action.setEnabled(false);example.setEnabled(false);
-            result.setVisibility(View.VISIBLE);result.setText("Определяем предмет…");
-            inference.execute(()->{
-                long start=SystemClock.elapsedRealtime();
-                SubjectNet.Result r=Brain.run(this,input);
-                long elapsed=SystemClock.elapsedRealtime()-start;
-                runOnUiThread(()->{
-                    if(!test.isShowing()||isDestroyed())return;
-                    action.setEnabled(true);example.setEnabled(true);
-                    if(r==null){result.setText("Не удалось открыть встроенную модель");return;}
-                    int accepted=Suggestion.accept(input,r);
-                    result.setText((accepted==SubjectNet.OTHER?"Недостаточно данных. Уточните тему.":Parser.SUBJECTS[accepted])
-                            +"\nНа устройстве · "+elapsed+" мс");
-                });
-            });
-        });
-        test.show();
-    }
     void scan(Uri uri){
+        LocalDateTime camera=Capture.URI.equals(uri)?LocalDateTime.now():null;
         startBusy("Открываем снимок…");
         worker.execute(()->{
             try{
                 Bitmap bitmap=Photo.read(this,uri);
-                finishBusy(()->photoTool(bitmap,null,false));
+                LocalDateTime stamp=Photo.captureTime(this,uri,camera);
+                finishBusy(()->photoTool(bitmap,null,false,stamp));
             }catch(Exception|OutOfMemoryError ex){
                 finishBusy(()->toast("Не удалось открыть снимок. Попробуйте другое фото."));
             }finally{if(Capture.URI.equals(uri))new File(getCacheDir(),"board.jpg").delete();}
         });
     }
-    void readSelection(Bitmap part,Bitmap attachment,Task existing){
+    void readSelection(Bitmap part,Bitmap attachment,Task existing,LocalDateTime stamp){
         startBusy("Ищем строки на доске…");
         worker.execute(()->{
             try{
                 Photo.Result r=Photo.board(this,part,n->progress("Читаем строку "+n+"…"));
+                r.stamp=stamp;
                 if(existing!=null){
                     finishBusy(()->{
                         if(editing!=existing)return;
@@ -423,7 +467,7 @@ public class MainActivity extends Activity {
             }
         });
     }
-    void photoTool(Bitmap src,Task task,boolean viewer){
+    void photoTool(Bitmap src,Task task,boolean viewer,LocalDateTime stamp){
         Dialog dialog=new Dialog(this,android.R.style.Theme_Material_NoActionBar);
         int dark=0xff0a201e,rail=0xff1d3935;
         LinearLayout l=layout(false);l.setBackgroundColor(dark);
@@ -470,7 +514,7 @@ public class MainActivity extends Activity {
             try{
                 Bitmap part=selection.crop();
                 dialog.dismiss();
-                readSelection(part,original.isChecked()?src:part,task);
+                readSelection(part,original.isChecked()?src:part,task,stamp);
             }catch(IllegalArgumentException|OutOfMemoryError e){toast("Выделите область ещё раз");}
         });
         if(!viewer)add(panel,go,5);
@@ -566,7 +610,7 @@ public class MainActivity extends Activity {
             LinePreview img=put(panel,new LinePreview(this,source,l),-1,76,2,0);
             img.setBackground(bg(PAPER,12));img.setClipToOutline(true);
             click(img,()->{
-                try{photoTool(img.fragment(),target,true);}
+                try{photoTool(img.fragment(),target,true,null);}
                 catch(OutOfMemoryError error){toast("Не хватает памяти, чтобы увеличить фрагмент");}
             });
             EditText field=add(panel,new EditText(this),4);fields.add(field);
@@ -619,26 +663,19 @@ public class MainActivity extends Activity {
                 if(Parser.explicit(r.text.split("\n",2)[0])!=null)common=null;
                 for(String block:blocks){
                     Task t=new Task();t.photo=photo;t.body=block;
-                    String sub=Parser.explicit(block);
-                    String reason="Предмет с доски";
-                    if(sub==null&&r.english&&!block.isEmpty()){
-                        sub="Английский язык";reason="По английским фразам на доске";
-                    }
-                    if(sub==null){
-                        t.predict=!block.isEmpty()&&Suggestion.hasEvidence(block);
-                        sub="Другое";
-                        reason=t.predict?"Определяем предмет…":"Уточните предмет";
-                    }
+                    t.stamp=r.stamp;
+                    String sub=timetable().subject(block,t.stamp);
+                    String reason=Parser.explicit(block)!=null?"Предмет с доски":timeHint(t);
                     t.subject=sub;
                     LocalDate due=Parser.due(block,now);
                     if(due==null)due=common;
                     if(due==null){
                         t.automaticDate=true;
                         int m=mask(sub);due=Parser.next(now,m);
-                        reason+=m==0?" · Предлагаем завтра":" · По расписанию";
+                        reason+=m==0?" · Предлагаем завтра":" · Срок к следующему уроку";
                     }else reason+=" · Дата с доски";
                     t.due=due;
-                    t.reason=block.isEmpty()?"Можно сохранить фото без текста или добавить заметку.":reason+(r.needsReview?"\nСверьте выделенные строки с фото.":"");
+                    t.reason=block.isEmpty()?reason+" · Можно сохранить фото без текста.":reason+(r.needsReview?"\nСверьте выделенные строки с фото.":"");
                     items.add(t);
                 }
                 drafts.addAll(items);editor(drafts.remove());
@@ -654,111 +691,66 @@ public class MainActivity extends Activity {
         worker.execute(()->{
             try{
                 Bitmap src=Photo.load(this,photo,1);
-                finishBusy(()->{if(src==null)toast("Снимок недоступен");else photoTool(src,t,viewer);});
+                finishBusy(()->{if(src==null)toast("Снимок недоступен");else photoTool(src,t,viewer,null);});
             }catch(RuntimeException|OutOfMemoryError ex){finishBusy(()->toast("Не удалось открыть фото"));}
         });
     }
-    // One instance per editor. Ignore stale inferences after a text edit, rotation or a manual choice.
+    String timeHint(Task t){
+        if(t.stamp==null)return "Нет времени съёмки · Выберите предмет";
+        String time=t.stamp.format(DateTimeFormatter.ofPattern("EEE, HH:mm",RU));
+        Timetable.Lesson lesson=timetable().at(t.stamp);
+        return (lesson==null?"Нет урока":"По расписанию")+" · "+time;
+    }
+    void manualTask(){
+        Task t=new Task();t.stamp=LocalDateTime.now();t.due=day;
+        t.subject=timetable().subject("",t.stamp);
+        if(!t.subject.equals("Другое")){
+            t.reason=timeHint(t);t.automaticDate=true;t.due=Parser.next(LocalDate.now(),mask(t.subject));
+        }
+        editor(t);
+    }
     final class EditorPrediction implements TextWatcher {
         final Task task;
-        final EditText input;
         final TextView subject,due,hint;
-        final LinearLayout alternatives;
         final boolean[] fixed;
-        boolean automatic;
-        int revision;
-        final Runnable debounce=()->request(false);
-        EditorPrediction(Task task,TextView subject,TextView due,TextView hint,LinearLayout alternatives,boolean[] fixed){
-            this.alternatives=alternatives;
-            this.task=task;this.subject=subject;this.due=due;this.hint=hint;this.fixed=fixed;input=body;
-            automatic=!task.manualSubject&&(task.predict||task.id==0&&task.photo==null);
-            input.addTextChangedListener(this);
-        }
-        void cancel(){
-            revision++;task.predict=false;task.manualSubject=true;automatic=false;input.removeCallbacks(debounce);
+        EditorPrediction(Task t,TextView subject,TextView due,TextView hint,boolean[] fixed){
+            task=t;this.subject=subject;this.due=due;this.hint=hint;this.fixed=fixed;
+            body.addTextChangedListener(this);
         }
         void choose(int id){
-            cancel();alternatives.setVisibility(View.GONE);
-            task.subject=Parser.SUBJECTS[id];subject.setText(task.subject+"  ⌄");
-            task.reason="Предмет выбран вручную";hint.setVisibility(View.VISIBLE);
-            LocalDate stated=task.photo==null?Parser.due(input.getText().toString(),LocalDate.now()):null;
-            if(!fixed[0]&&stated!=null){
-                task.due=stated;task.automaticDate=true;task.reason+=" · Дата из текста";
-            }else if(!fixed[0]&&(task.automaticDate||mask(task.subject)!=0)){
-                int days=mask(task.subject);
-                task.due=Parser.next(LocalDate.now(),days);task.automaticDate=true;
-                task.reason+=days==0?" · На завтра":" · По расписанию";
+            task.manualSubject=true;
+            update(Parser.SUBJECTS[id],"Предмет выбран вручную");
+        }
+        void byTime(){
+            Timetable.Lesson lesson=timetable().at(task.stamp);
+            if(lesson==null){toast(timeHint(task));return;}
+            task.manualSubject=true;
+            update(lesson.subject,timeHint(task));
+        }
+        void update(String name,String reason){
+            task.subject=name;subject.setText(name+"  ⌄");
+            if(!fixed[0]){
+                LocalDate now=LocalDate.now();
+                LocalDate stated=Parser.due(body.getText().toString(),now);
+                int days=mask(name);
+                task.automaticDate=stated!=null||days!=0||task.photo!=null;
+                task.due=stated!=null?stated:task.automaticDate?Parser.next(now,days):day;
+                reason+=stated!=null?" · Дата из текста":days!=0?" · Следующий урок":"";
+                due.setText(dateName(task.due)+"  ⌄");
             }
-            due.setText(dateName(task.due)+"  ⌄");hint.setText(task.reason);
+            task.reason=reason;hint.setText(reason);hint.setVisibility(View.VISIBLE);
         }
         public void beforeTextChanged(CharSequence s,int start,int count,int after){}
         public void onTextChanged(CharSequence s,int start,int before,int count){}
         public void afterTextChanged(Editable s){
-            alternatives.setVisibility(View.GONE);
-            revision++;task.predict=false;
-            input.removeCallbacks(debounce);
-            if(!automatic)return;
-            if(!task.subject.equals("Другое")){
-                task.subject="Другое";subject.setText("Другое  ⌄");
-            }
-            if(task.automaticDate&&!fixed[0]){
-                task.due=task.photo==null?day:LocalDate.now().plusDays(1);due.setText(dateName(task.due)+"  ⌄");
-                if(task.photo==null)task.automaticDate=false;
-            }
-            task.reason="";hint.setVisibility(View.GONE);
-            if(s.toString().trim().length()>=3)input.postDelayed(debounce,650);
-        }
-        void request(boolean fromButton){
-            if(isDestroyed()||editing!=task||body!=input)return;
-            input.removeCallbacks(debounce);
-            String text=input.getText().toString().trim();
-            if(text.isEmpty()){
-                if(fromButton){input.setError("Введите текст задания");input.requestFocus();}
+            if(task.id!=0||editing!=task)return;
+            if(task.manualSubject){
+                update(task.subject,task.reason.startsWith("По расписанию")?timeHint(task):"Предмет выбран вручную");
                 return;
             }
-            final int version=++revision;
-            task.predict=true;alternatives.setVisibility(View.GONE);
-            String warning=task.reason.contains("Низкая уверенность")?"\nНизкая уверенность. Проверьте текст.":"";
-            hint.setText("Определяем предмет…");hint.setVisibility(View.VISIBLE);
-            inference.execute(()->{
-                String explicit=Parser.explicit(text);
-                boolean useModel=explicit==null&&Suggestion.hasEvidence(text);
-                SubjectNet.Result prediction=useModel?Brain.run(getApplicationContext(),text):null;
-                String guess=explicit!=null?explicit:useModel&&prediction==null?null:Parser.SUBJECTS[Suggestion.accept(text,prediction)];
-                int[] options=Suggestion.alternatives(text,prediction);
-                runOnUiThread(()->{
-                    if(isDestroyed()||editing!=task||body!=input||version!=revision||!task.predict)return;
-                    task.predict=false;
-                    boolean valid=guess!=null&&!guess.equals("Другое");
-                    if(valid){
-                        task.subject=guess;subject.setText(guess+"  ⌄");
-                        task.reason=(explicit!=null?"В тексте указан предмет":"Модель предложила предмет")+" · "+guess;
-                        int days=mask(guess);
-                        if(!fixed[0]&&(task.automaticDate||days!=0)){
-                            task.automaticDate=true;
-                            task.due=Parser.next(LocalDate.now(),days);
-                            due.setText(dateName(task.due)+"  ⌄");
-                            task.reason+=days==0?" · На завтра":" · По расписанию";
-                        }
-                    }else if(options.length>0){
-                        task.reason="Уточните предмет или выберите другой из списка";
-                        alternatives.removeAllViews();
-                        for(int id:options){
-                            if(alternatives.getChildCount()>0)put(alternatives,new View(MainActivity.this),8,1,0,0);
-                            put(alternatives,button(Parser.SUBJECTS[id],SOFT,GREEN,()->choose(id)),0,-2,0,1);
-                        }
-                        alternatives.setVisibility(View.VISIBLE);
-                    }else task.reason=guess==null?"Модель недоступна. Выберите предмет.":"Мало подсказок в тексте. Проверьте предмет.";
-                    if(!fixed[0]&&task.photo==null){
-                        LocalDate stated=Parser.due(text,LocalDate.now());
-                        if(stated!=null){
-                            task.automaticDate=true;task.due=stated;due.setText(dateName(stated)+"  ⌄");
-                            task.reason=task.reason.replace(" · На завтра","").replace(" · По расписанию","")+" · Дата из текста";
-                        }
-                    }
-                    task.reason+=warning;hint.setText(task.reason);
-                });
-            });
+            String explicit=Parser.explicit(s.toString());
+            update(explicit==null?timetable().subject("",task.stamp):explicit,
+                    explicit==null?timeHint(task):"Предмет указан в тексте");
         }
     }
     void editor(Task t){
@@ -784,22 +776,21 @@ public class MainActivity extends Activity {
         hint.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         hint.setBackground(bg(SOFT,14));pad(hint,12,10);
         if(t.reason.isEmpty())hint.setVisibility(View.GONE);
-        LinearLayout alternatives=add(content,layout(true),7);alternatives.setVisibility(View.GONE);
         LinearLayout subjectTitle=add(content,layout(true),6);
         put(subjectTitle,text("Предмет",14,MUTE,false),0,-2,0,1);
-        TextView suggest=put(subjectTitle,button("По тексту",SOFT,GREEN,()->{}),-2,-2,0,0);
-        suggest.setTextSize(14);suggest.setContentDescription("Определить предмет по тексту");
+        TextView suggest=put(subjectTitle,button("По времени",SOFT,GREEN,()->{}),-2,-2,0,0);
+        suggest.setTextSize(14);suggest.setContentDescription("Определить предмет по расписанию");
         pad(suggest,13,6);
+        if(timetable().at(t.stamp)==null)suggest.setVisibility(View.GONE);
         TextView subject=add(content,button(t.subject+"  ⌄",WHITE,INK,()->{}),5);
         label(content,"Срок сдачи",14,MUTE,12);
         TextView due=add(content,button(dateName(t.due)+"  ⌄",WHITE,INK,()->{}),5);
         boolean[] fixed={t.manualDate||t.id!=0||(t.photo!=null&&!t.automaticDate)};
         click(due,()->pick(t.due,d->{t.due=d;t.manualDate=true;t.automaticDate=false;fixed[0]=true;due.setText(dateName(d)+"  ⌄");}));
-        EditorPrediction prediction=new EditorPrediction(t,subject,due,hint,alternatives,fixed);
+        EditorPrediction prediction=new EditorPrediction(t,subject,due,hint,fixed);
         click(subject,()->new AlertDialog.Builder(this).setTitle("Предмет")
                 .setItems(Parser.SUBJECTS,(dialog,i)->prediction.choose(i)).show());
-        click(suggest,()->prediction.request(true));
-        if(t.predict)prediction.request(false);
+        click(suggest,prediction::byTime);
         if(t.id!=0){
             add(content,button("Удалить задание",WHITE,RED,()->confirm("Удалить задание?","Восстановить запись будет нельзя.","Удалить",()->{db.remove(t);render();})),16);
         }else if(!drafts.isEmpty())add(content,button("Пропустить этот фрагмент",WHITE,GREEN,()->editor(drafts.remove())),12);

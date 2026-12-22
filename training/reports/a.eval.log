@@ -1,3 +1,0 @@
-eval n=126 top1=113/126 0.8968 chosen=99/126 accepted_or_control=107 rule_top1=33 rule_proposed=33 rule_right=21
-control n=12 top1=6/12 0.5000 chosen=1/12 accepted_or_control=11 rule_top1=12 rule_proposed=0 rule_right=0
-independent n=114 top1=107/114 0.9386 chosen=98/114 accepted_or_control=96 rule_top1=21 rule_proposed=33 rule_right=21

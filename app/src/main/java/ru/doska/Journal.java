@@ -17,7 +17,8 @@ final class Journal extends SQLiteOpenHelper {
     static class Task {
         long id;
         String subject="Другое",body="",photo,reason="";
-        boolean done,predict,automaticDate,manualDate,manualSubject;
+        LocalDateTime stamp;
+        boolean done,automaticDate,manualDate,manualSubject;
         LocalDate due=LocalDate.now().plusDays(1);
     }
     List<Task> list(){

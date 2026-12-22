@@ -6,11 +6,10 @@ android {
         applicationId 'ru.doska'
         minSdk 28
         targetSdk 35
-        versionCode 6
-        versionName '0.4'
+        versionCode 7
+        versionName '0.5'
         ndk { abiFilters 'arm64-v8a', 'x86_64' }
     }
-    androidResources { noCompress += 'dsk' }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
@@ -21,14 +20,12 @@ dependencies {
     testImplementation 'junit:junit:4.13.2'
 }
 
-// Keep source-only checkouts from producing APKs with a silently missing subject network.
 def modelsDir = layout.projectDirectory.dir("src/main/assets")
 def verifyAssets = tasks.register("verifyModelFiles") {
     doLast {
-        def subject = modelsDir.file("subject.dsk").asFile
-        if (!subject.isFile() || subject.length() != 781568324L) {
-            throw new GradleException("Сначала выполните python3 prepare-assets.py /путь/к/Doska-0.4.apk из корня проекта")
-        }
+        if (!modelsDir.asFileTree.matching { include '**/*.dsk', '**/*.gguf', '**/*.f32' }.isEmpty()) throw new GradleException('Unexpected legacy weights')
+        if (!modelsDir.file("letters.txt").asFile.length()) throw new GradleException("Missing letter model")
+        if (!modelsDir.file("alternate.onnx").asFile.length()) throw new GradleException("Missing alternate OCR weights")
         ["ink", "refs", "glyphs"].each { name ->
             ["onnx", "txt"].each { suffix ->
                 if (!modelsDir.file(name + "." + suffix).asFile.length()) {
