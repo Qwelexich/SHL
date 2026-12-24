@@ -32,7 +32,7 @@ def measure(model,sets):
 
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument('--name',default='doska-glyph')
+    parser.add_argument('--name',default='shl-glyph')
     parser.add_argument('--steps',type=int,default=5400)
     parser.add_argument('--batch',type=int,default=96)
     parser.add_argument('--seed',type=int,default=32639)
