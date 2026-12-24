@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name" translatable="false">SHL</string>
+    <string name="tagline" translatable="false">Schedule. Homework. Lessons.</string>
+</resources>

@@ -15,14 +15,15 @@ public class BetaTest {
         assertFalse(UpdatePolicy.newer("v999999999999.0","0.7"));
     }
     @Test public void assetIdentity(){
-        assertTrue(UpdatePolicy.matches("v0.7.1-beta","Doska-0.7.1-beta.apk"));
-        assertTrue(UpdatePolicy.matches("v0.8","Doska-0.8.apk"));
-        assertFalse(UpdatePolicy.matches("v0.8","Doska-0.7.apk"));
-        assertFalse(UpdatePolicy.matches("v0.8-beta","Doska-0.8.apk"));
-        assertFalse(UpdatePolicy.matches("../0.8","Doska-../0.8.apk"));
+        assertTrue(UpdatePolicy.matches("v0.7.1-beta","SHL-0.7.1-beta.apk"));
+        assertTrue(UpdatePolicy.matches("v0.8","SHL-0.8.apk"));
+        assertFalse(UpdatePolicy.matches("v0.8","SHL-source-0.8.apk"));
+        assertFalse(UpdatePolicy.matches("v0.8","SHL-0.7.apk"));
+        assertFalse(UpdatePolicy.matches("v0.8-beta","SHL-0.8.apk"));
+        assertFalse(UpdatePolicy.matches("../0.8","SHL-../0.8.apk"));
     }
     @Test public void restrictedDownloads(){
-        assertTrue(UpdatePolicy.allowed("https://github.com/Qwelexich/Doska/releases/download/v0.8/Doska-0.8.apk"));
+        assertTrue(UpdatePolicy.allowed("https://github.com/Qwelexich/SHL/releases/download/v0.8/SHL-0.8.apk"));
         assertTrue(UpdatePolicy.allowed("https://release-assets.githubusercontent.com/file"));
         for(String bad:new String[]{"http://github.com/file","https://github.com.evil.org","https://github.com@evil.org","file:///tmp/1","https://github.com:9090/bad"})
             assertFalse(UpdatePolicy.allowed(bad));

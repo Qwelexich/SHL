@@ -17,7 +17,7 @@ import java.io.*;
 import java.util.concurrent.*;
 import ru.doska.Journal.Task;
 
-public class MainActivity extends DoskaActivity {
+public class MainActivity extends SHLActivity {
     @Override protected void attachBaseContext(Context base){
         android.content.res.Configuration config=new android.content.res.Configuration();
         config.setLocale(RU);
@@ -462,7 +462,13 @@ public class MainActivity extends DoskaActivity {
         }
     }
     void settings(){
-        label(content,"Настройки",29,INK,2);
+        LinearLayout head=add(content,layout(true),2);
+        LinearLayout captions=put(head,layout(false),0,-2,0,1);
+        label(captions,"Настройки",29,INK,0);
+        label(captions,getString(R.string.tagline),14,MUTE,3);
+        ImageView logo=put(head,new ImageView(this),54,54,0,0);
+        logo.setImageResource(R.drawable.icon);
+        logo.setContentDescription(getString(R.string.app_name));
         label(content,"Оформление",17,INK,20);
         LinearLayout modes=card(content,9);modes.setOrientation(0);pad(modes,5,5);
         String[] names={"Система","Светлая","Тёмная"};
@@ -478,7 +484,7 @@ public class MainActivity extends DoskaActivity {
         if(updater!=null)updater.controls(content);
         LinearLayout pane=card(content,16);pane.setBackground(bg(FOREST,22));
         label(pane,"●  На устройстве",14,LIME,0);
-        label(pane,"Доска и расписание",21,LIGHT,10);
+        label(pane,"SHL OCR и расписание",21,LIGHT,10);
         label(pane,"Все модели встроены. В разделе «Уроки» нажмите «Импорт» и выберите скриншот одного дня.",15,LIGHT,8);
         add(pane,button("Открыть расписание",LIME,DEEP,()->{tab=2;render();}),14);
         label(content,"Конфиденциальность",19,INK,22);

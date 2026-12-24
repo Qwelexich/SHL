@@ -11,7 +11,7 @@ import org.json.*;
 
 public final class Updates extends BroadcastReceiver {
     static final ExecutorService queue=Executors.newSingleThreadExecutor();
-    static final String REPO="Qwelexich/Doska";
+    static final String REPO="Qwelexich/SHL";
     static final String API="https://api.github.com/repos/"+REPO+"/releases?per_page=30";
     static final String MIME="application/vnd.android.package-archive";
     static final Uri URI=Uri.parse("content://ru.doska.capture/update.apk");
@@ -42,7 +42,7 @@ public final class Updates extends BroadcastReceiver {
         for(int i=0;i<5&&UpdatePolicy.allowed(url);i++){
             HttpsURLConnection c=(HttpsURLConnection)new URL(url).openConnection();
             c.setInstanceFollowRedirects(false);c.setConnectTimeout(12000);c.setReadTimeout(22000);
-            c.setRequestProperty("User-Agent","Doska-Android");
+            c.setRequestProperty("User-Agent","SHL-Android");
             c.setRequestProperty("Accept-Encoding","identity");
             try{
                 int code=c.getResponseCode();

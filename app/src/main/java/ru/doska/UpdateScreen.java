@@ -55,7 +55,7 @@ final class UpdateScreen {
         if(name==null)return;
         if(!Updates.apk(a).isFile()){cancel("Повторите загрузку пакета");return;}
         showing=true;
-        DoskaActivity.Sheet dialog=a.new Sheet().heading("Установить "+name+"?")
+        SHLActivity.Sheet dialog=a.new Sheet().heading("Установить "+name+"?")
                 .message("Подпись проверена. Дневник и уроки сохранятся. Временный APK будет удалён автоматически.")
                 .negative("Позже",(d,i)->cancel("Установка отложена"))
                 .accept("Установить",(d,i)->install()).open();

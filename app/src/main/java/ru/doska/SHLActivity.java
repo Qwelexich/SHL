@@ -17,7 +17,7 @@ import java.io.*;
 import java.util.concurrent.*;
 import ru.doska.Journal.Task;
 
-abstract class DoskaActivity extends Activity {
+abstract class SHLActivity extends Activity {
     static final String[] SHORT={"Пн","Вт","Ср","Чт","Пт","Сб","Вс"};
     static final Locale RU=new Locale("ru");
     int dp(int x){return Math.round(x*getResources().getDisplayMetrics().density);}
@@ -115,11 +115,11 @@ abstract class DoskaActivity extends Activity {
     /** The same rounded dialog surface for lists, forms, decisions and progress. */
     final class Sheet extends Dialog {
         final LinearLayout panel=layout(false),buttons=layout(true);
-        final ScrollView scroller=new ScrollView(DoskaActivity.this);
+        final ScrollView scroller=new ScrollView(SHLActivity.this);
         final LinearLayout rows=layout(false);
         TextView positive;
         Sheet(){
-            super(DoskaActivity.this,night?android.R.style.Theme_Material_Dialog_NoActionBar:android.R.style.Theme_Material_Light_Dialog_NoActionBar);
+            super(SHLActivity.this,night?android.R.style.Theme_Material_Dialog_NoActionBar:android.R.style.Theme_Material_Light_Dialog_NoActionBar);
             Window window=getWindow();
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             window.setDimAmount(.52f);window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
@@ -155,7 +155,7 @@ abstract class DoskaActivity extends Activity {
             return this;
         }
         Sheet accept(String label,DialogInterface.OnClickListener action){
-            if(buttons.getChildCount()>0)put(buttons,new View(DoskaActivity.this),8,1,0,0);
+            if(buttons.getChildCount()>0)put(buttons,new View(SHLActivity.this),8,1,0,0);
             positive=put(buttons,button(label,GREEN,WHITE,()->{dismiss();if(action!=null)action.onClick(this,-1);}),0,-2,0,1.22f);
             return this;
         }

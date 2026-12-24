@@ -74,7 +74,7 @@ final class Photo {
             if(!rows.isEmpty()){
                 r.rows=rows;r.text=joined.toString();
             }
-        }catch(Exception|LinkageError ex){android.util.Log.w("Doska","Board OCR failed",ex);}
+        }catch(Exception|LinkageError ex){android.util.Log.w("SHL OCR","Board OCR failed",ex);}
         return r;
     }
 }

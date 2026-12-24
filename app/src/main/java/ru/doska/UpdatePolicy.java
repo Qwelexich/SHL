@@ -18,7 +18,7 @@ final class UpdatePolicy {
         return number(current)>=0&&number(candidate)>number(current);
     }
     static boolean matches(String tag,String filename){
-        return number(tag)>=0&&filename.equals("Doska-"+tag.replaceFirst("^v","")+".apk");
+        return number(tag)>=0&&filename.equals("SHL-"+tag.replaceFirst("^v","")+".apk");
     }
     static boolean allowed(String url){
         try{
