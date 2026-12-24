@@ -1,4 +1,4 @@
-Доска • 0.6
+Доска • 0.7 Beta
 
 Почерк и номера • Доска
 Три сети обучены с нуля на рукописных словах, цифрах и синтетических строках.
@@ -32,7 +32,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
-Импорт расписания • дополнительная модель PP-OCRv6 tiny Cyrillic
+Импорт расписания • встроенная модель PP-OCRv6 tiny Cyrillic
 https://huggingface.co/metrika-labs/PP-OCRv6_tiny_rec_cyrillic_onnx
 Словарь извлечён из inference.yml.
 Based on PP-OCRv6 by PaddlePaddle.

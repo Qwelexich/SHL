@@ -1,3 +1,4 @@
+import java.security.MessageDigest
 plugins { id 'com.android.application' }
 android {
     namespace 'ru.doska'
@@ -6,8 +7,8 @@ android {
         applicationId 'ru.doska'
         minSdk 28
         targetSdk 35
-        versionCode 8
-        versionName '0.6'
+        versionCode 10
+        versionName '0.7-beta'
         ndk { abiFilters 'arm64-v8a', 'x86_64' }
     }
     compileOptions {
@@ -26,8 +27,13 @@ def verifyAssets = tasks.register("verifyModelFiles") {
         if (!modelsDir.asFileTree.matching { include '**/*.dsk', '**/*.gguf', '**/*.f32' }.isEmpty()) throw new GradleException('Unexpected legacy weights')
         if (!modelsDir.file("letters.txt").asFile.length()) throw new GradleException("Missing letter model")
         if (!modelsDir.file("alternate.onnx").asFile.length()) throw new GradleException("Missing alternate OCR weights")
+        def schedule = modelsDir.file("schedule.onnx").asFile
+        if (!schedule.exists() || MessageDigest.getInstance("SHA-256").digest(schedule.bytes).encodeHex().toString() !=
+                "d771f6c56dcab919552b7e2e86aa502a8aec465d186cb72a47022afd8a829559") {
+            throw new GradleException("Missing or damaged schedule model")
+        }
         if (!modelsDir.file("schedule.txt").asFile.length()) throw new GradleException("Missing schedule alphabet")
-        if (modelsDir.asFileTree.matching { include "**/*.onnx" }.files.any { !(it.name in ["alternate.onnx", "ink.onnx", "refs.onnx", "glyphs.onnx"]) }) throw new GradleException("Unexpected bundled model")
+        if (modelsDir.asFileTree.matching { include "**/*.onnx" }.files.any { !(it.name in ["alternate.onnx", "ink.onnx", "refs.onnx", "glyphs.onnx", "schedule.onnx"]) }) throw new GradleException("Unexpected bundled model")
         ["ink", "refs", "glyphs"].each { name ->
             ["onnx", "txt"].each { suffix ->
                 if (!modelsDir.file(name + "." + suffix).asFile.length()) {

@@ -157,12 +157,12 @@ final class ScheduleReader {
         }
         return 0;
     }
-    Result scan(File model,int fallback)throws IOException,OrtException{
+    Result scan(byte[] model,int fallback)throws IOException,OrtException{
         Result result=new Result();
         List<Box> rows=bands();
         try(OrtSession.SessionOptions options=new OrtSession.SessionOptions()){
             options.setIntraOpNumThreads(1);options.setInterOpNumThreads(1);
-            try(OrtSession net=env.createSession(model.getAbsolutePath(),options)){
+            try(OrtSession net=env.createSession(model,options)){
                 session=net;result.day=selectedDay();
                 for(int i=1;i<rows.size()&&i<110&&result.rows.size()<20;i++){
                     Box row=rows.get(i),title=rows.get(i-1);

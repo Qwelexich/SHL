@@ -17,11 +17,7 @@ import java.io.*;
 import java.util.concurrent.*;
 import ru.doska.Journal.Task;
 
-public class MainActivity extends Activity {
-    static final int PAPER=0xfff3f6f4,WHITE=0xffffffff,INK=0xff182f2a,MUTE=0xff576e65,
-        GREEN=0xff103f38,LIME=0xffccfa8c,SOFT=0xffe0eee8,RED=0xffa43e2d;
-    static final String[] SHORT={"Пн","Вт","Ср","Чт","Пт","Сб","Вс"};
-    static final Locale RU=new Locale("ru");
+public class MainActivity extends DoskaActivity {
     @Override protected void attachBaseContext(Context base){
         android.content.res.Configuration config=new android.content.res.Configuration();
         config.setLocale(RU);
@@ -29,6 +25,7 @@ public class MainActivity extends Activity {
     }
 
     static final ExecutorService worker=Executors.newSingleThreadExecutor();
+    UpdateScreen updater;
     Journal db;
     SharedPreferences prefs;
     LocalDate day=LocalDate.now();
@@ -37,47 +34,12 @@ public class MainActivity extends Activity {
     ScrollView scroll;
     String filter="",query="";
     boolean openOnly,busy,showAll;
-    AlertDialog loading;
+    Sheet loading;
     TextView status;
     final ArrayDeque<Task> drafts=new ArrayDeque<>();
     Task editing;
     EditText body;
     List<Task> tasks;
-    int dp(int x){return Math.round(x*getResources().getDisplayMetrics().density);}
-    void pad(View v,int h,int vert){v.setPadding(dp(h),dp(vert),dp(h),dp(vert));}
-    GradientDrawable bg(int color,int r){
-        GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(dp(r));return g;
-    }
-    LinearLayout layout(boolean row){
-        LinearLayout l=new LinearLayout(this);l.setOrientation(row?0:1);
-        if(row)l.setGravity(Gravity.CENTER_VERTICAL);return l;
-    }
-    <T extends View>T put(LinearLayout l,T v,int width,int height,int top,float weight){
-        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(width>0?dp(width):width,height>0?dp(height):height,weight);
-        lp.topMargin=dp(top);l.addView(v,lp);return v;
-    }
-    <T extends View>T add(LinearLayout l,T v,int top){return put(l,v,-1,-2,top,0);}
-    TextView text(String s,int size,int color,boolean bold){
-        TextView t=new TextView(this);t.setText(s);t.setTextColor(color);t.setTextSize(size);
-        t.setTypeface(Typeface.create(bold?"sans-serif-medium":"sans-serif",Typeface.NORMAL));
-        if(size>=19)t.setLetterSpacing(-.024f);
-        t.setIncludeFontPadding(false);t.setLineSpacing(dp(2),1);return t;
-    }
-    TextView label(LinearLayout parent,String s,int size,int color,int margin){
-        return add(parent,text(s,size,color,size>=18),margin);
-    }
-    void click(View v,Runnable r){
-        v.setFocusable(true);v.setOnClickListener(x->r.run());
-        v.setForeground(new RippleDrawable(android.content.res.ColorStateList.valueOf(0x291e815f),null,bg(WHITE,14)));
-    }
-    TextView button(String s,int back,int ink,Runnable action){
-        TextView b=text(s,15,ink,true);b.setGravity(Gravity.CENTER);pad(b,12,12);
-        b.setMinHeight(dp(48));b.setBackground(bg(back,16));click(b,action);return b;
-    }
-    LinearLayout card(LinearLayout parent,int top){
-        LinearLayout v=add(parent,layout(false),top);v.setBackground(bg(WHITE,20));pad(v,16,16);return v;
-    }
-    void toast(String msg){Toast.makeText(this,msg,Toast.LENGTH_LONG).show();}
     String fmt(LocalDate d,String format){return d.format(DateTimeFormatter.ofPattern(format,RU));}
     String cap(String s){return s.substring(0,1).toUpperCase(RU)+s.substring(1);}
     String dateName(LocalDate d){
@@ -87,6 +49,8 @@ public class MainActivity extends Activity {
     }
     @Override public void onCreate(Bundle state){
         super.onCreate(state);db=new Journal(getApplicationContext());prefs=getSharedPreferences("settings",0);
+        palette(prefs.getInt("theme",0));
+        new File(getFilesDir(),"schedule-d771f6c56dca.onnx").delete();
         root=layout(false);root.setBackgroundColor(PAPER);
         if(Build.VERSION.SDK_INT>=35){
             root.setOnApplyWindowInsetsListener((v,insets)->{
@@ -106,7 +70,16 @@ public class MainActivity extends Activity {
                 t.automaticDate=item.getBoolean("auto");t.id=item.getLong("id");t.done=item.getBoolean("done");t.reason=item.getString("reason");drafts.add(t);
             }
         }
+        updater=new UpdateScreen(this);
         if(!drafts.isEmpty())editor(drafts.remove());else render();
+    }
+    @Override protected void onResume(){
+        super.onResume();
+        updater.start();
+    }
+    @Override public void onWindowFocusChanged(boolean focus){
+        super.onWindowFocusChanged(focus);
+        if(focus&&updater!=null)updater.offer();
     }
     @Override protected void onSaveInstanceState(Bundle out){
         super.onSaveInstanceState(out);out.putString("day",day.toString());out.putInt("tab",tab);out.putInt("scheduleDay",scheduleDay);
@@ -128,25 +101,19 @@ public class MainActivity extends Activity {
     }
     void render(){
         editing=null;tasks=db.list();page();
+        root.post(updater::offer);
         if(tab==0)diary();else if(tab==1)search();else if(tab==2)schedule();else settings();
-        LinearLayout nav=add(root,layout(true),0);nav.setBackgroundColor(WHITE);pad(nav,6,6);
-        String[] names={"Дневник","Поиск","Уроки","О скане"};
+        LinearLayout nav=add(root,layout(true),2);nav.setBackground(bg(WHITE,24));pad(nav,5,5);
+        ((LinearLayout.LayoutParams)nav.getLayoutParams()).setMargins(dp(10),dp(2),dp(10),dp(8));
+        String[] names={"Дневник","Поиск","Уроки","Настройки"};
         for(int i=0;i<4;i++){
             int index=i,ink=tab==i?GREEN:MUTE;
             LinearLayout n=put(nav,layout(false),0,58,0,1);n.setGravity(Gravity.CENTER);
-            if(tab==i)n.setBackground(bg(0xffe1f3ea,16));
+            if(tab==i)n.setBackground(bg(SOFT,16));
             put(n,new Sketch(this,i,ink),24,24,0,0);
-            put(n,text(names[i],12,ink,tab==i),-2,-2,3,0);
+            put(n,text(names[i],i==3?11:12,ink,tab==i),-2,-2,3,0);
             click(n,()->{tab=index;render();});
         }
-    }
-    void pick(LocalDate current,java.util.function.Consumer<LocalDate> cb){
-        DatePickerDialog picker=new DatePickerDialog(this,(p,y,m,d)->cb.accept(LocalDate.of(y,m+1,d)),
-                current.getYear(),current.getMonthValue()-1,current.getDayOfMonth());
-        picker.getDatePicker().setFirstDayOfWeek(Calendar.MONDAY);
-        picker.setButton(DialogInterface.BUTTON_POSITIVE,"Выбрать",picker);
-        picker.setButton(DialogInterface.BUTTON_NEGATIVE,"Отмена",picker);
-        picker.show();
     }
     void diary(){
         int total=0,done=0,late=0;
@@ -159,12 +126,12 @@ public class MainActivity extends Activity {
         put(row,text("Дневник",31,INK,true),0,-2,0,1);
         put(row,button("Сегодня",WHITE,GREEN,()->{day=LocalDate.now();render();}),-2,-2,0,0);
         LinearLayout week=add(content,layout(false),12);
-        week.setBackground(bg(GREEN,24));pad(week,10,10);
+        week.setBackground(bg(FOREST,24));pad(week,10,10);
         row=add(week,layout(true),0);
-        TextView month=put(row,button(cap(fmt(day,"LLLL yyyy"))+"  ⌄",GREEN,WHITE,()->pick(day,d->{day=d;render();})),0,-2,0,1);
+        TextView month=put(row,button(cap(fmt(day,"LLLL yyyy"))+"  ⌄",FOREST,LIGHT,()->pick(day,d->{day=d;render();})),0,-2,0,1);
         month.setTextSize(17);month.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);pad(month,8,4);
         for(int shift:new int[]{-1,1}){
-            TextView arrow=put(row,button(shift<0?"‹":"›",0xff23564e,WHITE,()->{day=day.plusWeeks(shift);render();}),44,42,0,0);
+            TextView arrow=put(row,button(shift<0?"‹":"›",0xff23564e,LIGHT,()->{day=day.plusWeeks(shift);render();}),44,42,0,0);
             arrow.setTextSize(25);pad(arrow,0,0);arrow.setContentDescription(shift<0?"Предыдущая неделя":"Следующая неделя");
             put(row,new View(this),5,1,0,0);
         }
@@ -175,9 +142,9 @@ public class MainActivity extends Activity {
             LinearLayout col=put(row,layout(false),0,72,0,1);col.setGravity(Gravity.CENTER);
             if(sel)col.setBackground(bg(LIME,16));
             else if(d.equals(LocalDate.now()))col.setBackground(bg(0xff295b50,16));
-            put(col,text(SHORT[i],12,sel?GREEN:0xffc1dbd2,true),-2,-2,0,0);
-            put(col,text(""+d.getDayOfMonth(),18,sel?INK:WHITE,true),-2,-2,4,0);
-            put(col,new View(this),5,5,5,0).setBackground(bg(active.contains(d)?(sel?GREEN:LIME):0,3));
+            put(col,text(SHORT[i],12,sel?DEEP:0xffc1dbd2,true),-2,-2,0,0);
+            put(col,text(""+d.getDayOfMonth(),18,sel?DEEP:LIGHT,true),-2,-2,4,0);
+            put(col,new View(this),5,5,5,0).setBackground(bg(active.contains(d)?(sel?DEEP:LIME):0,3));
             col.setContentDescription(dateName(d)+(active.contains(d)?", есть задания":""));col.setSelected(sel);
             click(col,()->{day=d;render();});
         }
@@ -185,13 +152,13 @@ public class MainActivity extends Activity {
         put(row,text(dateName(day),20,INK,true),0,-2,0,1);
         if(total>0){
             TextView counter=put(row,text(done==total?"Всё готово":done+" из "+total,13,GREEN,true),-2,-2,0,0);
-            pad(counter,10,6);counter.setBackground(bg(done==total?LIME:SOFT,14));
+            pad(counter,10,6);counter.setBackground(bg(done==total&&!night?LIME:SOFT,14));
             LinearLayout meter=put(content,layout(true),-1,5,10,0);
-            meter.setBackground(bg(0xffdde6e1,4));meter.setContentDescription("Выполнено "+done+" из "+total);
+            meter.setBackground(bg(night?SOFT:0xffdde6e1,4));meter.setContentDescription("Выполнено "+done+" из "+total);
             if(done>0)put(meter,new View(this),0,-1,0,done).setBackground(bg(0xff279574,4));
             if(total>done)put(meter,new View(this),0,-1,0,total-done);
         }
-        if(late>0)add(content,button("Просрочено: "+late+"    ›",0xffffe7d9,RED,()->{
+        if(late>0)add(content,button("Просрочено: "+late+"    ›",WARN,RED,()->{
             tab=1;filter="";query="";openOnly=true;showAll=true;render();
         }),10);
         if(total==0){
@@ -209,7 +176,7 @@ public class MainActivity extends Activity {
             put(bar,new View(this),9,1,0,0);
             LinearLayout item=put(bar,layout(true),54,54,0,0);item.setGravity(Gravity.CENTER);
             item.setBackground(bg(type==8?LIME:WHITE,18));item.setContentDescription(type==8?"Выбрать фото":"Ввести вручную");
-            put(item,new Sketch(this,type,GREEN),25,25,0,0);
+            put(item,new Sketch(this,type,type==8?DEEP:GREEN),25,25,0,0);
             click(item,()->{if(type==8)file(1,"image/*");else manualTask();});
         }
     }
@@ -217,7 +184,7 @@ public class MainActivity extends Activity {
         LinearLayout box=card(parent,10);pad(box,14,14);
         LinearLayout line=add(box,layout(true),0);
         LinearLayout info=put(line,layout(false),0,-2,0,1);
-        int[] tones={0xffe1f1cc,0xffdcecfb,0xffffe7d3,0xffebe4ff,0xffffedb8};
+        int[] tones=night?new int[]{0xff334639,0xff293f55,0xff51392d,0xff433855,0xff4b4127}:new int[]{0xffe1f1cc,0xffdcecfb,0xffffe7d3,0xffebe4ff,0xffffedb8};
         LinearLayout caption=add(info,layout(true),0);
         String cabinet=timetable().roomFor(t.due.getDayOfWeek().getValue(),t.subject);
         TextView tag=put(caption,text(t.subject,14,INK,true),-2,-2,0,0);
@@ -244,7 +211,7 @@ public class MainActivity extends Activity {
     }
     void search(){
         label(content,"Все задания",29,INK,2);
-        EditText field=add(content,new EditText(this),16);
+        EditText field=add(content,input(),16);
         field.setSingleLine(true);field.setBackground(bg(WHITE,15));pad(field,15,14);
         field.setHint("Найти по тексту или предмету");field.setText(query);field.setTextSize(16);
         field.setSelection(query.length());
@@ -252,9 +219,9 @@ public class MainActivity extends Activity {
         put(row,button(filter.isEmpty()?"Все предметы  ⌄":filter+"  ⌄",SOFT,GREEN,()->{
             TreeSet<String> options=new TreeSet<>();for(Task t:tasks)options.add(t.subject);
             ArrayList<String> names=new ArrayList<>(options);names.add(0,"Все предметы");
-            new AlertDialog.Builder(this).setItems(names.toArray(new String[0]),(d,i)->{filter=i==0?"":names.get(i);render();}).show();
+            new Sheet().items(names.toArray(new String[0]),(d,i)->{filter=i==0?"":names.get(i);render();}).open();
         }),0,-2,0,1);
-        CheckBox check=put(row,new CheckBox(this),-2,-2,0,0);check.setText("В работе");check.setChecked(openOnly);
+        CheckBox check=put(row,mark(),-2,-2,0,0);check.setText("В работе");check.setChecked(openOnly);
         LinearLayout results=add(content,layout(false),0);
         check.setOnCheckedChangeListener((v,on)->{openOnly=on;results(results);});
         field.addTextChangedListener(new TextWatcher(){
@@ -288,41 +255,11 @@ public class MainActivity extends Activity {
         prefs.edit().putStringSet("lessons",rows).apply();
         render();
     }
-    File scheduleModel(){return ScheduleModel.file(getFilesDir());}
-    View importPanel(){
-        boolean ready=scheduleModel().length()==ScheduleModel.SIZE;
-        LinearLayout panel=card(content,14);panel.setBackground(bg(GREEN,20));
-        label(panel,"Расписание со скриншота",19,WHITE,0);
-        label(panel,ready?"Выберите снимок одного дня. Перед добавлением можно исправить строки.":"Нужна модель на 2,5 МБ. Скачивается один раз с Hugging Face. Скриншот остаётся на телефоне.",14,WHITE,7);
-        add(panel,button(ready?"Выбрать скриншот":"Скачать модель · 2,5 МБ",LIME,GREEN,()->{
-            if(ready)file(3,"image/*");else installSchedule(null);
-        }),12);
-        TextView link=add(panel,button(ready?"Удалить модель":"Установить из файла",GREEN,WHITE,()->{
-            if(!ready){file(4,"*/*");return;}
-            confirm("Удалить модель?","Уроки и кабинеты сохранятся. Для нового импорта модель можно скачать снова.","Удалить",()->{
-                if(!scheduleModel().delete())toast("Не удалось удалить файл");
-                render();
-            });
-        }),3);
-        link.setTextSize(13);pad(link,4,4);link.setMinHeight(dp(40));
-        return panel;
-    }
-    void installSchedule(Uri uri){
-        startBusy(uri==null?"Соединяемся с Hugging Face…":"Проверяем файл…");
-        worker.execute(()->{
-            try{
-                if(uri==null)ScheduleModel.download(scheduleModel(),n->progress("Загрузка модели · "+n+" %"));
-                else try(InputStream in=getContentResolver().openInputStream(uri)){
-                    ScheduleModel.install(in,scheduleModel(),n->progress("Проверка модели · "+n+" %"));
-                }
-                finishBusy(()->{render();toast("Модель готова. Выберите скриншот.");});
-            }catch(IOException|RuntimeException e){
-                finishBusy(()->new AlertDialog.Builder(this).setTitle("Модель не установлена")
-                        .setMessage(uri==null?"Проверьте интернет или выберите скачанный файл inference.onnx для Доски 0.6.":"Файл не совпадает с версией для Доски 0.6. Выберите оригинальный файл inference.onnx.")
-                        .setPositiveButton("Повторить",(d,w)->installSchedule(null))
-                        .setNeutralButton("Из файла",(d,w)->file(4,"*/*")).setNegativeButton("Закрыть",null).show());
-            }
-        });
+    byte[] scheduleBytes()throws IOException{
+        try(InputStream in=getAssets().open("schedule.onnx");ByteArrayOutputStream data=new ByteArrayOutputStream(2500000)){
+            byte[] buf=new byte[32768];int n;while((n=in.read(buf))!=-1)data.write(buf,0,n);
+            return data.toByteArray();
+        }
     }
     void importSchedule(Uri uri){
         int day=scheduleDay;
@@ -333,7 +270,7 @@ public class MainActivity extends Activity {
                 int w=bitmap.getWidth(),h=bitmap.getHeight();
                 int[] pixels=new int[w*h];
                 bitmap.getPixels(pixels,0,w,0,0,w,h);bitmap.recycle();
-                ScheduleReader.Result result=new ScheduleReader(pixels,w,h,getAssets().open("schedule.txt")).scan(scheduleModel(),day);
+                ScheduleReader.Result result=new ScheduleReader(pixels,w,h,getAssets().open("schedule.txt")).scan(scheduleBytes(),day);
                 finishBusy(()->{
                     if(result.rows.isEmpty())toast("Уроков не видно. Выберите снимок с названием и временем под ним.");
                     else reviewSchedule(result);
@@ -347,18 +284,18 @@ public class MainActivity extends Activity {
         LinearLayout form=layout(false);pad(form,16,10);
         label(form,"Проверьте день и время",20,INK,4);
         label(form,result.day==0?"День не распознан. Выбран день из расписания.":"День определён по снимку. Вы можете изменить его.",14,MUTE,5);
-        Spinner dayPicker=add(form,new Spinner(this),4);
-        ArrayAdapter<String> days=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,
-            new String[]{"Понедельник","Вторник","Среда","Четверг","Пятница","Суббота","Воскресенье"});
-        days.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        dayPicker.setAdapter(days);dayPicker.setSelection((result.day==0?scheduleDay:result.day)-1);
-        dayPicker.setMinimumHeight(dp(48));
+        String[] days={"Понедельник","Вторник","Среда","Четверг","Пятница","Суббота","Воскресенье"};
+        int[] selectedDay={result.day==0?scheduleDay:result.day};
+        TextView dayPicker=add(form,button(days[selectedDay[0]-1]+"   ⌄",SOFT,GREEN,()->{}),10);
+        click(dayPicker,()->new Sheet().heading("День недели").items(days,(d,i)->{
+            selectedDay[0]=i+1;dayPicker.setText(days[i]+"   ⌄");
+        }).open());
         label(form,"Нажмите на урок для правки. Снимите отметку, чтобы пропустить его.",13,MUTE,4);
         List<CheckBox> enabled=new ArrayList<>();
         for(int i=0;i<result.rows.size();i++){
             int index=i;
             LinearLayout row=add(form,layout(true),7);row.setBackground(bg(SOFT,14));pad(row,4,3);
-            CheckBox check=put(row,new CheckBox(this),44,52,0,0);check.setChecked(true);
+            CheckBox check=put(row,mark(),44,52,0,0);check.setChecked(true);
             enabled.add(check);
             LinearLayout entry=put(row,layout(true),0,-2,0,1);pad(entry,4,8);
             LinearLayout detail=put(entry,layout(false),0,-2,0,1);
@@ -374,13 +311,13 @@ public class MainActivity extends Activity {
             };
             refresh.run();
             click(entry,()->editLesson(result.rows.get(index),result.rows.get(index).start,
-                dayPicker.getSelectedItemPosition()+1,newItem->{result.rows.set(index,newItem);refresh.run();}));
+                selectedDay[0],newItem->{result.rows.set(index,newItem);refresh.run();}));
         }
-        ScrollView scroller=new ScrollView(this);scroller.addView(form);
-        AlertDialog dialog=new AlertDialog.Builder(this).setView(scroller).setNegativeButton("Отмена",null)
-                .setPositiveButton("Добавить",null).show();
-        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
-            int day=dayPicker.getSelectedItemPosition()+1;
+
+        Sheet dialog=new Sheet().view(form).negative("Отмена",null)
+                .accept("Добавить",null).open();
+        dialog.positive.setOnClickListener(v->{
+            int day=selectedDay[0];
             List<Timetable.Lesson> chosen=new ArrayList<>();
             for(int i=0;i<enabled.size();i++)if(enabled.get(i).isChecked())chosen.add(result.rows.get(i));
             if(chosen.isEmpty()){toast("Отметьте хотя бы один урок");return;}
@@ -416,15 +353,16 @@ public class MainActivity extends Activity {
         String[] names=Arrays.copyOf(available,available.length-1);
         label(form,"Предмет",14,MUTE,4);
         LinearLayout fieldsRow=add(form,layout(true),4);
-        EditText subject=put(fieldsRow,new EditText(this),0,-2,0,1);
+        EditText subject=put(fieldsRow,input(),0,-2,0,1);
         subject.setHint("Название");subject.setSingleLine();subject.setTextSize(16);
         subject.setFilters(new InputFilter[]{new InputFilter.LengthFilter(64)});
         if(old!=null)subject.setText(old.subject);
-        TextView choose=put(fieldsRow,button("Список",SOFT,GREEN,()->new AlertDialog.Builder(this).setTitle("Предмет")
-                .setItems(names,(d,i)->subject.setText(names[i])).show()),-2,-2,0,0);
+        put(fieldsRow,new View(this),8,1,0,0);
+        TextView choose=put(fieldsRow,button("Список",SOFT,GREEN,()->new Sheet().heading("Предмет")
+                .items(names,(d,i)->subject.setText(names[i])).open()),-2,-2,0,0);
         choose.setTextSize(14);
         label(form,"Кабинет",14,MUTE,12);
-        EditText room=add(form,new EditText(this),3);
+        EditText room=add(form,input(),3);
         room.setHint("Например, 204 или 7Б");room.setTextSize(16);room.setSingleLine();
         room.setFilters(new InputFilter[]{new InputFilter.LengthFilter(14)});
         if(old!=null)room.setText(old.room);
@@ -438,23 +376,21 @@ public class MainActivity extends Activity {
             if(i==1)put(times,new View(this),8,1,0,0);
             fields[i]=put(times,button(Timetable.time(bounds[i]),SOFT,GREEN,()->{
                 int prev=bounds[index];
-                TimePickerDialog picker=new TimePickerDialog(this,(v,h,m)->{
-                    int val=h*60+m;
+                timePicker(title,prev,val->{
                     if(index==0&&old==null&&bounds[1]==prev+45){
                         bounds[1]=Math.min(1439,val+45);fields[1].setText(Timetable.time(bounds[1]));
                     }
                     bounds[index]=val;fields[index].setText(Timetable.time(val));
-                },prev/60,prev%60,true);
-                picker.setTitle(title);picker.show();
+                });
             }),0,-2,0,1);
         }
         TextView error=label(form,"",14,RED,8);error.setVisibility(View.GONE);
-        ScrollView scrollForm=new ScrollView(this);scrollForm.addView(form);
-        AlertDialog.Builder builder=new AlertDialog.Builder(this).setTitle(SHORT[lessonDay-1]+"  ·  "+(old==null?"Новый урок":"Изменить урок"))
-            .setView(scrollForm).setPositiveButton("Сохранить",null).setNegativeButton("Отмена",null);
-        if(old!=null&&review==null)builder.setNeutralButton("Удалить",(d,w)->confirm("Удалить урок?",old.subject+" · "+old.range(),"Удалить",()->changeLesson(old,null)));
-        AlertDialog dlg=builder.show();
-        dlg.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
+
+        Sheet builder=new Sheet().heading(SHORT[lessonDay-1]+"  ·  "+(old==null?"Новый урок":"Изменить урок"))
+            .view(form).negative("Отмена",null).accept("Сохранить",null);
+        if(old!=null&&review==null)builder.neutral("Удалить",(d,w)->confirm("Удалить урок?",old.subject+" · "+old.range(),"Удалить",()->changeLesson(old,null)));
+        Sheet dlg=builder.open();
+        dlg.positive.setOnClickListener(v->{
             error.setVisibility(View.VISIBLE);
             String name=subject.getText().toString().trim(),cabinet=room.getText().toString().trim();
             if(cabinet.contains("|")){error.setText("Уберите символ | из кабинета");return;}
@@ -475,11 +411,12 @@ public class MainActivity extends Activity {
         LinearLayout title=add(content,layout(true),2);
         put(title,text("Расписание",26,INK,true),0,-2,0,1);
         TextView quick=put(title,button("Импорт",SOFT,GREEN,()->{}),-2,-2,0,0);
-        label(content,"По дню недели и времени съёмки подберём предмет. Нажмите на урок, чтобы изменить его.",15,MUTE,8);
+        label(content,"Импортируйте скриншот одного дня или добавьте уроки вручную.",15,MUTE,8);
         LinearLayout week=add(content,layout(true),16);
         for(int i=1;i<=7;i++){
             int index=i;
-            TextView date=put(week,button(SHORT[i-1],i==scheduleDay?GREEN:WHITE,i==scheduleDay?LIME:INK,
+            if(i>1)put(week,new View(this),4,1,0,0);
+            TextView date=put(week,button(SHORT[i-1],i==scheduleDay?GREEN:WHITE,i==scheduleDay?WHITE:INK,
                 ()->{scheduleDay=index;render();}),0,48,0,1);
             pad(date,0,4);
         }
@@ -503,11 +440,7 @@ public class MainActivity extends Activity {
         if(empty)label(content,"На этот день уроков пока нет",15,MUTE,20);
         int start=next>1394?480:next;
         add(content,button("+  Добавить урок",GREEN,WHITE,()->lessonDialog(null,start)),14);
-        View panel=importPanel();
-        click(quick,()->{
-            if(scheduleModel().length()==ScheduleModel.SIZE)file(3,"image/*");
-            else scroll.smoothScrollTo(0,Math.max(0,panel.getTop()-dp(18)));
-        });
+        click(quick,()->file(3,"image/*"));
         label(content,"Дополнительные дни",21,INK,24);
         label(content,"Здесь можно указать дни без времени, в том числе из старого расписания. Они влияют только на срок сдачи. Уроки со временем учитываются автоматически.",14,MUTE,6);
         for(String subject:availableSubjects()){
@@ -520,37 +453,40 @@ public class MainActivity extends Activity {
             desc.setGravity(Gravity.END);
             click(row,()->{
                 boolean[] b=new boolean[7];for(int i=0;i<7;i++)b[i]=(prefs.getInt("week."+subject,0)&(1<<i))!=0;
-                new AlertDialog.Builder(this).setTitle(subject).setMultiChoiceItems(new String[]{"Понедельник","Вторник","Среда","Четверг","Пятница","Суббота","Воскресенье"},b,(d,i,on)->b[i]=on)
-                        .setNegativeButton("Отмена",null).setPositiveButton("Готово",(d,w)->{
+                new Sheet().heading(subject).multi(new String[]{"Понедельник","Вторник","Среда","Четверг","Пятница","Суббота","Воскресенье"},b,(d,i,on)->b[i]=on)
+                        .negative("Отмена",null).accept("Готово",(d,w)->{
                             int m=0;for(int i=0;i<7;i++)if(b[i])m|=1<<i;
                             prefs.edit().putInt("week."+subject,m).apply();desc.setText(weekLabel(m));
-                        }).show();
+                        }).open();
             });
         }
     }
     void settings(){
-        label(content,"Сканирование",28,INK,2);
-        LinearLayout pane=card(content,18);pane.setBackground(bg(GREEN,22));
-        label(pane,"●  Офлайн   /   0.6",14,LIME,0);
-        label(pane,"С доски в дневник",23,WHITE,12);
-        label(pane,"Обведите задание или коснитесь строки. Модели читают почерк, сокращения и отдельные знаки. Если варианты цифр расходятся, строка проходит дополнительную проверку. Сверьте слова и номера с фото.",15,WHITE,10);
-        label(content,"Предмет по времени",20,INK,22);
-        label(content,"Сначала проверяем название предмета в задании, затем день и время съёмки. Для галереи используем исходное время из фото. Если подходящего урока нет, можно выбрать предмет вручную.",15,MUTE,8);
-        add(content,button("Настроить уроки",SOFT,GREEN,()->{tab=2;render();}),12);
-        File old=new File(getFilesDir(),"qwen.gguf");
-        if(old.isFile()){
-            label(content,"Модель из прошлой версии",19,INK,22);
-            label(content,"Файл Qwen больше не используется. Его можно удалить, чтобы освободить место.",15,MUTE,7);
-            add(content,button("Удалить старую модель",WHITE,RED,()->confirm("Удалить старый файл Qwen?","Задания, фотографии и встроенная модель останутся.","Удалить",()->{
-                if(!old.delete())toast("Не удалось удалить файл");render();
-            })),10);
+        label(content,"Настройки",29,INK,2);
+        label(content,"Оформление",17,INK,20);
+        LinearLayout modes=card(content,9);modes.setOrientation(0);pad(modes,5,5);
+        String[] names={"Система","Светлая","Тёмная"};
+        for(int i=0;i<names.length;i++){
+            int index=i;
+            boolean selected=prefs.getInt("theme",0)==index;
+            TextView choice=put(modes,button(names[i],selected?GREEN:WHITE,selected?WHITE:INK,()->{
+                prefs.edit().putInt("theme",index).apply();
+                palette(index);root.setBackgroundColor(PAPER);render();
+            }),0,-2,0,1);
+            choice.setSelected(selected);choice.setTextSize(14);pad(choice,2,9);
         }
-        label(content,"Конфиденциальность",19,INK,23);
-        label(content,"Фото, задания и вычисления остаются на устройстве. Интернет нужен только для скачивания модели расписания по вашей команде. При удалении приложения журнал будет стёрт.",15,MUTE,8);
+        if(updater!=null)updater.controls(content);
+        LinearLayout pane=card(content,16);pane.setBackground(bg(FOREST,22));
+        label(pane,"●  На устройстве",14,LIME,0);
+        label(pane,"Доска и расписание",21,LIGHT,10);
+        label(pane,"Все модели встроены. В разделе «Уроки» нажмите «Импорт» и выберите скриншот одного дня.",15,LIGHT,8);
+        add(pane,button("Открыть расписание",LIME,DEEP,()->{tab=2;render();}),14);
+        label(content,"Конфиденциальность",19,INK,22);
+        label(content,"Фотографии, расписание и задания остаются на устройстве. Для проверки и загрузки обновлений приложение подключается к GitHub.",15,MUTE,8);
         add(content,button("О компонентах",SOFT,GREEN,()->{
             try(InputStream in=getAssets().open("NOTICE.txt");ByteArrayOutputStream data=new ByteArrayOutputStream()){
                 byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1)data.write(b,0,n);
-                new AlertDialog.Builder(this).setTitle("О компонентах").setMessage(data.toString("UTF-8")).setPositiveButton("Закрыть",null).show();
+                new Sheet().heading("О компонентах").message(data.toString("UTF-8")).accept("Закрыть",null).open();
             }catch(IOException e){toast("Нет файла лицензий");}
         }),12);
     }
@@ -568,19 +504,20 @@ public class MainActivity extends Activity {
     }
     protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(updater.result(request,result,data))return;
         if(result!=RESULT_OK||busy)return;
         Uri uri=request==2?Capture.URI:data==null?null:data.getData();
         if(uri==null)return;
         if(request==1||request==2)scan(uri);
         else if(request==3)importSchedule(uri);
-        else if(request==4)installSchedule(uri);
+
     }
     void startBusy(String msg){
         busy=true;
         LinearLayout panel=layout(false);pad(panel,20,24);
-        put(panel,new ProgressBar(this),-1,45,0,0);
+        ProgressBar ring=put(panel,new ProgressBar(this),-1,45,0,0);ring.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(GREEN));
         status=label(panel,msg,16,INK,18);status.setGravity(Gravity.CENTER);
-        loading=new AlertDialog.Builder(this).setView(panel).setCancelable(false).show();
+        loading=new Sheet().view(panel).locked().open();
     }
     void progress(String s){runOnUiThread(()->{if(busy)status.setText(s);});}
     void finishBusy(Runnable r){
@@ -627,7 +564,7 @@ public class MainActivity extends Activity {
     }
     void photoTool(Bitmap src,Task task,boolean viewer,LocalDateTime stamp){
         Dialog dialog=new Dialog(this,android.R.style.Theme_Material_NoActionBar);
-        int dark=0xff0a201e,rail=0xff1d3935;
+        int dark=0xff0a201e,rail=0xff1d3935,WHITE=LIGHT,INK=DEEP;
         LinearLayout l=layout(false);l.setBackgroundColor(dark);
         if(Build.VERSION.SDK_INT>=35)l.setFitsSystemWindows(true);
         LinearLayout title=add(l,layout(true),0);pad(title,14,6);
@@ -662,7 +599,7 @@ public class MainActivity extends Activity {
         TextView info=label(panel,"",13,0xffc7ded4,4);
         info.setGravity(Gravity.CENTER);info.setSingleLine(true);
         put(controls,button("Сброс",rail,WHITE,selection::reset),-2,-2,0,0);
-        CheckBox original=new CheckBox(this);
+        CheckBox original=mark();
         original.setText("Сохранить фото целиком");original.setTextSize(14);original.setTextColor(WHITE);
         original.setButtonTintList(android.content.res.ColorStateList.valueOf(LIME));
         original.setChecked(true);
@@ -711,10 +648,10 @@ public class MainActivity extends Activity {
     void applyFragment(Task target,String value){
         if(editing!=target)return;
         if(body.getText().toString().trim().isEmpty()){body.setText(value);return;}
-        new AlertDialog.Builder(this).setTitle("Что сделать с текстом?").setMessage(value)
-                .setNegativeButton("Отмена",null)
-                .setNeutralButton("Добавить",(d,i)->{if(editing==target)body.append("\n"+value);})
-                .setPositiveButton("Заменить",(d,i)->{if(editing==target)body.setText(value);}).show();
+        new Sheet().heading("Что сделать с текстом?").message(value)
+                .negative("Отмена",null)
+                .neutral("Добавить",(d,i)->{if(editing==target)body.append("\n"+value);})
+                .accept("Заменить",(d,i)->{if(editing==target)body.setText(value);}).open();
     }
     void review(String photo, Bitmap source, Photo.Result result,Task target){
         Dialog dialog=new Dialog(this,android.R.style.Theme_Material_Light_NoActionBar);
@@ -758,12 +695,12 @@ public class MainActivity extends Activity {
         for(Board.Line l:ordered){
             LinearLayout panel=card(l.selected?list:others,10);pad(panel,12,10);
             LinearLayout row=add(panel,layout(true),0);
-            CheckBox cb=put(row,new CheckBox(this),0,-2,0,1);marks.add(cb);
+            CheckBox cb=put(row,mark(),0,-2,0,1);marks.add(cb);
             cb.setMinHeight(dp(44));cb.setButtonTintList(android.content.res.ColorStateList.valueOf(GREEN));
             cb.setOnCheckedChangeListener((v,on)->{panel.setAlpha(on?1f:.80f);tally.run();});
             panel.setAlpha(l.selected?1f:.80f);
             cb.setText("Строка "+(result.rows.indexOf(l)+1));
-            if(l.check){TextView verify=put(row,text(Homework.digits(l.text).isEmpty()?"Проверить":"Сверить числа",12,0xff884000,true),-2,-2,0,0);pad(verify,10,5);verify.setBackground(bg(0xffffebce,10));}
+            if(l.check){TextView verify=put(row,text(Homework.digits(l.text).isEmpty()?"Проверить":"Сверить числа",12,WARN_INK,true),-2,-2,0,0);pad(verify,10,5);verify.setBackground(bg(night?WARN:0xffffebce,10));}
             cb.setTextColor(GREEN);cb.setChecked(l.selected);
             LinePreview img=put(panel,new LinePreview(this,source,l),-1,76,2,0);
             img.setBackground(bg(PAPER,12));img.setClipToOutline(true);
@@ -771,7 +708,7 @@ public class MainActivity extends Activity {
                 try{photoTool(img.fragment(),target,true,null);}
                 catch(OutOfMemoryError error){toast("Не хватает памяти, чтобы увеличить фрагмент");}
             });
-            EditText field=add(panel,new EditText(this),4);fields.add(field);
+            EditText field=add(panel,input(),4);fields.add(field);
             field.setBackground(bg(PAPER,12));pad(field,12,10);field.setTextSize(16);field.setTextColor(INK);field.setText(Homework.draft(l));field.setHint("Введите текст строки");
             field.addTextChangedListener(new TextWatcher(){
                 public void beforeTextChanged(CharSequence t,int a,int b,int c){}
@@ -781,8 +718,8 @@ public class MainActivity extends Activity {
             LinkedHashSet<String> variants=new LinkedHashSet<>();
             Collections.addAll(variants,Homework.draft(l),l.text,l.symbols,l.reference,l.raw,l.alternative);
             variants.remove("");String[] values=variants.toArray(new String[0]);
-            if(values.length>1)add(panel,button("Другие варианты  ⌄",WHITE,GREEN,()->new AlertDialog.Builder(this)
-                    .setTitle("Выберите вариант").setItems(values,(d,i)->{field.setText(values[i]);cb.setChecked(true);}).show()),4);
+            if(values.length>1)add(panel,button("Другие варианты  ⌄",WHITE,GREEN,()->new Sheet()
+                    .heading("Выберите вариант").items(values,(d,i)->{field.setText(values[i]);cb.setChecked(true);}).open()),4);
         }
         tally.run();
         if(extra>0){
@@ -808,7 +745,7 @@ public class MainActivity extends Activity {
             if(target==null)prepare(photo,result);else applyFragment(target,result.text);
         }),0,-2,0,1);
         if(target==null)dialog.setOnCancelListener(d->db.cleanup(photo));
-        dialog.setContentView(outer);dialog.show();
+        dialog.setContentView(outer);dialog.show();bars(dialog.getWindow(),night);
         dialog.getWindow().setStatusBarColor(PAPER);
         dialog.getWindow().setNavigationBarColor(PAPER);
         dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
@@ -839,8 +776,8 @@ public class MainActivity extends Activity {
                 drafts.addAll(items);editor(drafts.remove());
     }
     void confirm(String title,String message,String action,Runnable yes){
-        new AlertDialog.Builder(this).setTitle(title).setMessage(message).setNegativeButton("Отмена",null)
-                .setPositiveButton(action,(d,i)->yes.run()).show();
+        new Sheet().heading(title).message(message).negative("Отмена",null)
+                .accept(action,(d,i)->yes.run()).open();
     }
     void region(Task t){openPhoto(t.photo,t,false);}
     void preview(String photo){openPhoto(photo,null,true);}
@@ -926,7 +863,7 @@ public class MainActivity extends Activity {
             put(editTools,button("Выделить область",SOFT,GREEN,()->region(t)),0,-2,0,1.45f);
         }
         label(content,"Что сделать",14,MUTE,12);
-        body=add(content,new EditText(this),5);body.setGravity(Gravity.TOP|Gravity.START);
+        body=add(content,input(),5);body.setGravity(Gravity.TOP|Gravity.START);
         body.setMinLines(t.photo==null?4:3);body.setTextSize(17);body.setTextColor(INK);body.setBackground(bg(WHITE,16));
         pad(body,14,14);body.setHint("Упражнение, страницы, заметки…");body.setText(t.body);
         body.setFilters(new InputFilter[]{new InputFilter.LengthFilter(12000)});
@@ -947,8 +884,8 @@ public class MainActivity extends Activity {
         click(due,()->pick(t.due,d->{t.due=d;t.manualDate=true;t.automaticDate=false;fixed[0]=true;due.setText(dateName(d)+"  ⌄");}));
         EditorPrediction prediction=new EditorPrediction(t,subject,due,hint,fixed);
         String[] choices=availableSubjects();
-        click(subject,()->new AlertDialog.Builder(this).setTitle("Предмет")
-                .setItems(choices,(dialog,i)->prediction.choose(choices[i])).show());
+        click(subject,()->new Sheet().heading("Предмет")
+                .items(choices,(dialog,i)->prediction.choose(choices[i])).open());
         click(suggest,prediction::byTime);
         if(t.id!=0){
             add(content,button("Удалить задание",WHITE,RED,()->confirm("Удалить задание?","Восстановить запись будет нельзя.","Удалить",()->{db.remove(t);render();})),16);
@@ -961,11 +898,11 @@ public class MainActivity extends Activity {
             t.body=value;
             try{
                 if(db.duplicate(t)){
-                    new AlertDialog.Builder(this).setTitle("Такое задание уже есть")
-                        .setMessage(t.subject+" · "+dateName(t.due)+"\n\nНа этот день уже записано то же задание. Сохранить ещё одну копию?")
-                        .setNegativeButton("Назад",null)
-                        .setNeutralButton("Пропустить",(d,i)->saveDraft(t,false))
-                        .setPositiveButton("Сохранить копию",(d,i)->saveDraft(t,true)).show();
+                    new Sheet().heading("Такое задание уже есть")
+                        .message(t.subject+" · "+dateName(t.due)+"\n\nНа этот день уже записано то же задание. Сохранить ещё одну копию?")
+                        .negative("Назад",null)
+                        .neutral("Пропустить",(d,i)->saveDraft(t,false))
+                        .accept("Сохранить копию",(d,i)->saveDraft(t,true)).open();
                 }else saveDraft(t,true);
             }catch(android.database.SQLException e){toast("Не удалось проверить дневник. Проверьте свободное место.");}
         }),0,52,0,1);

@@ -46,8 +46,7 @@ final class Sketch extends View {
             c.drawRoundRect(3,5,23,23,4,4,p);c.drawLine(3,11,23,11,p);
             c.drawLine(8,3,8,7,p);c.drawLine(18,3,18,7,p);c.drawLine(8,16,12,16,p);
         }else if(type==3){
-            c.drawRoundRect(5,5,21,21,4,4,p);c.drawRoundRect(10,10,16,16,1,1,p);
-            for(int i=9;i<=17;i+=8){c.drawLine(i,2,i,5,p);c.drawLine(i,21,i,24,p);c.drawLine(2,i,5,i,p);c.drawLine(21,i,24,i,p);}
+            for(int y=6;y<23;y+=7){int x=y==13?17:9;c.drawLine(3,y,x-3,y,p);c.drawLine(x+3,y,23,y,p);c.drawCircle(x,y,2.6f,p);}
         }else if(type==5){
             c.drawRoundRect(2,6,24,22,4,4,p);c.drawCircle(13,14,5,p);c.drawLine(10,3,16,3,p);
         }else if(type==8){
@@ -58,7 +57,7 @@ final class Sketch extends View {
             Path q=new Path();q.moveTo(4,22);q.lineTo(5,16);q.lineTo(18,3);q.lineTo(23,8);q.lineTo(10,21);q.close();
             c.drawPath(q,p);c.drawLine(15,6,20,11,p);c.drawLine(15,22,23,22,p);
         }else if(type==6){
-            box(c,2,2,22,22,11,tint);pen(0xffffffff,2);
+            box(c,2,2,22,22,11,tint);pen(android.graphics.Color.luminance(tint)>.45f?0xff103f38:0xffffffff,2);
             c.drawLine(8,13,12,17,p);c.drawLine(12,17,18,9,p);
         }else c.drawCircle(13,13,10,p);
     }

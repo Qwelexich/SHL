@@ -1,5 +1,4 @@
 package ru.doska;
-import java.io.*;
 import java.util.*;
 import org.junit.Test;
 import static org.junit.Assert.*;
@@ -42,15 +41,5 @@ public class ScheduleTest {
         assertTrue(table.merge(1,List.of(a,b)).overlap);
         assertEquals(2,table.merge(1,List.of(a)).removed.size());
         assertEquals(2,table.lessons.size());
-    }
-    @Test public void rejectCorruptionWithoutReplacingModel()throws Exception{
-        File dst=File.createTempFile("old-model",".onnx");
-        try{
-            try(FileOutputStream s=new FileOutputStream(dst)){s.write(33);}
-            for(int n:new int[]{7,ScheduleModel.SIZE,ScheduleModel.SIZE+1}){
-                assertThrows(IOException.class,()->ScheduleModel.install(new ByteArrayInputStream(new byte[n]),dst,p->{}));
-                assertEquals(1,dst.length());
-            }
-        }finally{dst.delete();}
     }
 }
